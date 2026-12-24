@@ -7,3 +7,8 @@ android/
 keystore*.b64
 *.b64
 play-service-account*.json
+_site/
+dist/
+*.apk
+*.aab
+__pycache__/
