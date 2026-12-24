@@ -20,7 +20,7 @@
 })();
 </script>
 <meta name="theme-color" content="#f0eff7">
-<meta name="build" content="dev">
+<meta name="build" content="qa-fixed-2026-12-24">
 <title>Finance Ledger</title>
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" href="icon-192.png">
@@ -603,9 +603,30 @@ function migrate(d){
   return salBackfill(d);
 }
 /* Checks what was saved earlier. Entries that are damaged (no date, no amount ...) are skipped and a raw copy of the original is kept under another key, so nothing is lost and the app always opens. */
+// Financial input validation: accept finite numbers and well-formed currency strings, never partial parseFloat results.
+function strictLedgerNumber(v){
+  if(typeof v==='number') return Number.isFinite(v)?v:null;
+  if(typeof v!=='string') return null;
+  let t=v.trim().replace(/^(?:INR|Rs\.?|₹|\$|€|£)\s*/i,'').replace(/−/g,'-');
+  if(!/^[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.\d+)?|\.\d+)$/.test(t)) return null;
+  const n=Number(t.replace(/,/g,'')); return Number.isFinite(n)?n:null;
+}
+function calendarISO(y,m,d){
+  y=Number(y);m=Number(m);d=Number(d);
+  if(!Number.isInteger(y)||y<1900||y>9999||!Number.isInteger(m)||m<1||m>12||!Number.isInteger(d)||d<1||d>31)return null;
+  const dt=new Date(Date.UTC(y,m-1,d));
+  if(dt.getUTCFullYear()!==y||dt.getUTCMonth()!==m-1||dt.getUTCDate()!==d)return null;
+  return String(y).padStart(4,'0')+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0');
+}
+function storedDate(v){const m=/^(\d{4})-(\d{2})-(\d{2})(?:$|T)/.exec(String(v??''));return m?calendarISO(m[1],m[2],m[3]):null;}
+function matchedExpression(expr, amount){
+  const t=String(expr??'').trim(); if(!t)return '';
+  const n=parseAmountExpression(t);
+  return Number.isFinite(n)&&Math.abs(n-amount)<=Math.max(1e-9,Math.abs(amount)*1e-13)?t:'';
+}
 function sanitize(d){
   const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
-  const num = v => { const n = typeof v === 'number' ? v : parseFloat(v); return isFinite(n) ? n : null; };
+  const num = strictLedgerNumber;
   const str = v => v === undefined || v === null ? '' : String(v);
   let dropped = 0;
   if (!isObj(d)) return {data: null, dropped: 1};
@@ -613,10 +634,10 @@ function sanitize(d){
   out.settings = {...SEED.settings, ...(isObj(d.settings) ? d.settings : {})}; out.settings.currency = str(out.settings.currency) || '₹'; out.settings.name = str(out.settings.name); out.settings.incomeTarget = num(out.settings.incomeTarget) || 0;
   if (Array.isArray(d.categories)){ out.categories = d.categories.filter(c => isObj(c) && str(c.name).trim()).map(c => ({...c, name: str(c.name), kind: c.kind === 'Income' ? 'Income' : 'Expense', budget: num(c.budget) || 0, monthly: c.kind !== 'Income' && c.monthly === true, monthlyDay: Math.min(31, Math.max(1, Math.trunc(Number(c.monthlyDay)||1))), monthlyLast: /^\d{4}-\d{2}$/.test(str(c.monthlyLast)) ? str(c.monthlyLast) : ''})); dropped += d.categories.length - out.categories.length; }
   else { out.categories = JSON.parse(JSON.stringify(SEED.categories)); dropped++; }
-  const DATE = /^\d{4}-\d{2}-\d{2}/;
+  const DATE = {test: v => !!storedDate(v)};
   const list = (arr, ok, fix) => { if (!Array.isArray(arr)) return []; const r = arr.filter(x => isObj(x) && ok(x)).map(fix); dropped += arr.length - r.length; return r; };
   out.transactions = list(d.transactions, t => DATE.test(str(t.date)) && num(t.amount) !== null && ['Income','Expense','Investment','Cashflow'].includes(t.type),
-    t => ({...t, date: str(t.date).slice(0,10), amount: num(t.amount), description: str(t.description), category: str(t.category), payment: str(t.payment), notes: str(t.notes)}));
+    t => ({...t, date: str(t.date).slice(0,10), amount: num(t.amount), amountExpression:matchedExpression(t.amountExpression,t.cf==='Received'?-num(t.amount):num(t.amount)), description: str(t.description), category: str(t.category), payment: str(t.payment), notes: str(t.notes)}));
   out.lending = list(d.lending, l => DATE.test(str(l.date)) && str(l.name).trim() && num(l.amount) !== null && ['Given','Received'].includes(l.type),
     l => ({...l, date: str(l.date).slice(0,10), amount: num(l.amount), name: str(l.name), notes: str(l.notes)}));
   out.cards = list(d.cards, c => DATE.test(str(c.date)) && num(c.amount) !== null,
@@ -649,14 +670,24 @@ function load(){
 /* Daily Card Exp -> Transactions works like the Inbox: when entries are marked Added_Txn = Yes they become ONE normal Transactions line
    (edited there, like any other) and the card entries are removed from Daily Card Exp, so nothing exists twice and nothing can disagree. */
 const dataSig = () => JSON.stringify(S, (k, v) => k === 'lastChanged' ? undefined : v);
-let _sig = dataSig();
-const lastUpdated = () => S.lastChanged || S.transactions.reduce((m,t)=> t.date>m ? t.date : m, '');   // data saved before this date existed shows its newest transaction date until the first change
-function save(){
+let _sig=dataSig(), _committedRaw=JSON.stringify(S);
+const lastUpdated = () => S.lastChanged || S.transactions.reduce((m,t)=> t.date>m ? t.date : m, '');
+function save(markDirty=true){
   salSync();
-  try { const sg = dataSig(); if (sg !== _sig){ let applying = false; try { applying = syncApplying; } catch(e){} if (!applying){ const d = new Date(); S.lastChanged = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); } _sig = dataSig(); } } catch(e){}
-  try { syncMarkDirty(); } catch(e){}   // Google Drive sync (no-op until it is switched on)
-  try { localStorage.setItem(KEY, JSON.stringify(S)); return true; }
-  catch(e){ toast('Could not save - browser storage is full or blocked'); return false; }
+  let changed=false;
+  try {
+    const sg=dataSig();changed=sg!==_sig;
+    if(changed){let applying=false;try{applying=syncApplying}catch(_){}if(!applying){const d=new Date();S.lastChanged=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}}
+    const raw=JSON.stringify(S);
+    localStorage.setItem(KEY,raw);
+    _committedRaw=raw;_sig=dataSig();
+  }catch(e){
+    try{S=migrate(JSON.parse(_committedRaw));_sig=dataSig();}catch(_){}
+    try{toast('Not saved: device storage is full or blocked. Previous saved ledger retained. Export a JSON backup and free space before retrying.');}catch(_){}
+    return false;
+  }
+  if(markDirty&&changed)try{syncMarkDirty();}catch(_){}
+  return true;
 }
 try { if (!localStorage.getItem(KEY)) save(); } catch(e){}
 
@@ -664,14 +695,14 @@ try { if (!localStorage.getItem(KEY)) save(); } catch(e){}
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const cur = () => S.settings.currency || '₹';
-const money = n => (n < 0 ? '-' : '') + cur() + Math.abs(Math.round(n)).toLocaleString('en-IN');
+const money = n => (n < 0 ? '-' : '') + cur() + Math.abs(Number(n)).toLocaleString('en-IN',{minimumFractionDigits:0,maximumFractionDigits:2});
 const pct = n => (n * 100).toFixed(1) + '%';
 const kfmt = v => (v<0?'-':'') + cur() + Math.round(Math.abs(v)/1000) + 'k';
-const today = () => { const d = new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+function today(){ const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
 const niceDate = iso => { const d = new Date(iso+'T00:00:00'); return isNaN(d) ? '—' : d.toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}); };
 const yr = t => +t.date.slice(0,4), mo = t => +t.date.slice(5,7);
 const cls = n => n >= 0 ? 'pos' : 'neg';
-function amtCell(t){ const neg = t.amount < 0; const base = t.type==='Income' ? 1 : -1; const sign = t.type==='Investment' ? '▸' : ((neg ? -base : base) > 0 ? '+' : '−'); const c = t.type==='Investment' ? 'warn' : ((neg ? -base : base) > 0 ? 'pos' : 'neg'); return `<td class="r mono ${c}">${sign}${money(Math.abs(t.amount))}${t.amountExpression ? `<small style="display:block;font-size:11px;font-weight:400;color:var(--muted,inherit);white-space:normal">${esc(t.amountExpression)} = ${esc(String(parseAmountExpression(t.amountExpression)))}</small>` : ''}</td>`; }
+function amtCell(t){ const neg = t.amount < 0; const base = t.type==='Income' ? 1 : -1; const sign = t.type==='Investment' ? '▸' : ((neg ? -base : base) > 0 ? '+' : '−'); const c = t.type==='Investment' ? 'warn' : ((neg ? -base : base) > 0 ? 'pos' : 'neg'); return `<td class="r mono ${c}">${sign}${money(Math.abs(t.amount))}${matchedExpression(t.amountExpression,t.cf==='Received'?-t.amount:t.amount) ? `<small style="display:block;font-size:11px;font-weight:400;color:var(--muted,inherit);white-space:normal">${esc(t.amountExpression)} = ${esc(String(parseAmountExpression(t.amountExpression)))}</small>` : ''}</td>`; }
 function toast(m){
   const t=$('toast');
   const bars = [document.getElementById('selBar'), document.getElementById('pendingBulkBar')];
@@ -854,7 +885,7 @@ function rescue(e){
     <button class="loadbtn danger" onclick="rescueReset()">Start fresh</button></p></div>`;
 }
 function rescueSave(){ let raw = ''; try { raw = localStorage.getItem(KEY) || JSON.stringify(S); } catch(e){ raw = JSON.stringify(S); } download('finance_ledger_data_' + today() + '.json', raw, 'application/json'); }
-function rescueReset(){ if (!confirm('Delete everything stored in this browser and start with an empty ledger? Download your data first if you want a copy.')) return; try { localStorage.removeItem(KEY); } catch(e){} S = seedState(); ui.tab = 'home'; save(); render(); }
+function rescueReset(){ if (!confirm('Delete everything stored in this browser and start with an empty ledger? Download your data first if you want a copy.')) return; S=seedState();if(!save())return;purgeLedgerBackups();ui.tab='home';render(); }
 function go(t){
   const inTab = !!(history.state && history.state.tab && history.state.tab !== 'home');
   if (t === 'home' && inTab){ history.back(); return; }          // the popstate handler below shows the Dashboard
@@ -896,7 +927,7 @@ function welcomeCard(){
     <p class="note" style="margin-top:0">Nothing is stored yet. Start fresh by adding entries here, or bring in an Excel file you already have (an export from this app, or the blank template).</p>
     <p style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 0"><button class="loadbtn" onclick="go('ledger');txForm()">+ Add a transaction</button>
       <button class="loadbtn light" onclick="$('imp2').click()">⬆ Import (Excel or JSON)</button>
-      <button class="loadbtn light" onclick="exportXlsx(true)">📄 Download blank Excel template</button></p>
+      <button class="loadbtn light" onclick="exportXlsx(true)">📄 Download sample Excel template</button></p>
     <input id="imp2" type="file" accept=".xlsx,.xlsm,.json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onchange="restoreFile(this.files[0]);this.value=''"></div>`;
 }
 function vHome(){
@@ -1151,7 +1182,7 @@ function copyDo(k, ids){
     const c = JSON.parse(JSON.stringify(o)); c.id = S.nextId++; c.date = date || shiftMonth(o.date, 1); if (k === 'cc') c.added = false;
     src.push(c); dates.add(c.date); n++;
   });
-  ui.pick[k] = {}; save(); closeSheet(); render();
+  ui.pick[k] = {}; if(!save())return; closeSheet(); render();
   toast(n + ' copied to ' + (dates.size === 1 ? niceDate([...dates][0]) : 'next month'));
 }
 
@@ -1228,7 +1259,7 @@ function ccMsgDate(t){
   const s = String(t || '');
   const cand = [];
   let m;
-  const add=(d,mo,y)=>{ if(!mo||!d||!y)return; y=+y<100?2000+(+y):+y; d=+d; mo=+mo; if(d>=1&&d<=31&&mo>=1&&mo<=12&&y>=2000){ const iso=y+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0'); if(iso<=isoLocal(new Date(Date.now()+864e5))) cand.push(iso); }};
+  const add=(d,mo,y)=>{ if(!mo||!d||!y)return; y=+y<100?2000+(+y):+y; d=+d; mo=+mo; if(d>=1&&d<=31&&mo>=1&&mo<=12&&y>=2000){ const iso=y+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0'); if(storedDate(iso)&&iso<=isoLocal(new Date(Date.now()+864e5))) cand.push(iso); }};
   const re1=/\b(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})\b/g;
   while((m=re1.exec(s))) add(m[1],m[2],m[3]);
   const re2=/\b(\d{1,2})[-\s]([A-Za-z]{3,9})[-\s,]*(\d{2,4})\b/g;
@@ -1294,26 +1325,22 @@ function ccMsgParseOne(raw){
   if(!a)return null;
   const amount=parseFloat(a[1].replace(/,/g,'')); if(!(amount>0))return null;
   if(/\b(?:otp|one[- ]time password|verification code|do not share|never share)\b/i.test(t))return null;
-  const isCredit=/\b(?:credit\s+card|using\s+(?:your\s+)?credit\s+card|card\s+(?:xx|ending(?:\s+in)?)\s*\d+)\b/i.test(t);
-  const isDebit=/\b(?:acct|a\/c|a\.c\.|account)\b[^.]{0,180}\b(?:debited|charged|withdrawn)\b/i.test(t)
-             || /\b(?:debited|charged|withdrawn)\b[^.]{0,180}\b(?:acct|a\/c|a\.c\.|account)\b/i.test(t)
-             || (/\bdebit(?:ed)?\b/i.test(t)&&!isCredit);
+  const explicitDebit=/\bdebit\s*card\b/i.test(t);
+  const explicitCredit=/\bcredit\s*card\b/i.test(t) && !explicitDebit;
+  const cardMention=/\bcard\b/i.test(t);
+  const accountMention=/\b(?:acct|a\/c|a\.c\.|account)\b/i.test(t);
   const bank=ccMsgBank(t);
-  // __define-ocg__: distinguish bank-account debits from card transactions.
-  const isBankAccount=/\b(?:acct|a\/c|a\.c\.|account)\b/i.test(t) && !isCredit;
-  // Preserve the existing Card_Type field while identifying bank + instrument clearly.
-  let instrument=isCredit?'Credit Card':(isBankAccount?'Account':(isDebit?'Debit Card':(/\bcard\b/i.test(t)?'Credit Card':'Bank Account')));
-  let cardType=bank?(bank+' '+instrument):(isBankAccount?'Bank Account':instrument);
-  // __define-ocg__: append the last four digits for credit-card identification.
-  if(isCredit){
+  const instrument=explicitDebit?'Debit Card':explicitCredit?'Credit Card':cardMention?'Card':accountMention?'Account':'Bank Account';
+  let cardType=bank?(bank+' '+instrument):(instrument==='Account'?'Bank Account':instrument);
+  if(cardMention){
     const cardNo=t.match(/\bcard(?:\s*(?:no\.?|number))?\s*[:#-]?\s*[Xx*•-]*(\d{4})\b/i)
       || t.match(/\bending(?:\s+in)?\s*[Xx*•-]*(\d{4})\b/i);
     if(cardNo) cardType += ' • ' + cardNo[1];
   }
   const mode=/\b(?:upi|vpa)\b/i.test(t)?'UPI'
-    :isCredit?'POS / Swipe'
-    :/\b(?:neft|imps|rtgs|net\s*banking|online|internet\s+banking)\b/i.test(t)?'Online'
-    :/\b(?:atm|cash)\b/i.test(t)?'Cash / ATM':'Other';
+    :/\b(?:atm|cash withdrawal)\b/i.test(t)?'Cash / ATM'
+    :/\b(?:neft|imps|rtgs|net\s*banking|online|internet\s+banking|e-commerce)\b/i.test(t)?'Online'
+    :cardMention?'POS / Swipe':/\bcash\b/i.test(t)?'Cash / ATM':'Other';
   let desc=ccMsgMerchant(t);
   if(!desc){const who=t.match(/;\s*([^.;]+?)\s+credited\b/i); if(who)desc=who[1].trim();}
   if(!desc){const r=t.match(/\b(?:credited|debited)\s+(?:to|from)\s+(.+?)(?=\s+(?:UPI|Ref(?:no|erence)?|Call\b|SMS\b)|[.;]|$)/i); if(r)desc=r[1];}
@@ -1350,7 +1377,7 @@ function ccMessageAdd(){
   // __define-ocg__: make newly pasted entries visible and highlight them in the list.
   ui.cc = {year:'', month:'', card:'', added:'', q:''};
   ui.cclimit = Math.max(100, S.cards.length);
-  save(); closeSheet(); render();
+  if(!save())return; closeSheet(); render();
   setTimeout(()=>{ const row = $('ccBody') && $('ccBody').querySelector('tr.cc-msg-added'); if(row) row.scrollIntoView({behavior:'smooth',block:'center'}); }, 80);
   toast(rows.length + ' ' + (rows.length===1?'entry':'entries') + ' added from message');
 }
@@ -1393,14 +1420,14 @@ function ccListDel(kind, i){
   const n = kind === 'cashback' ? S.cards.filter(c => Number(c.cashback) === Number(nm)).length : S.cards.filter(c => String(c[fld]).toLowerCase() === String(nm).toLowerCase()).length;
   if (n && !confirm('"' + nm + (kind === 'cashback' ? '%"' : '"') + ' is used in ' + n + (n === 1 ? ' entry' : ' entries') + '. Remove it from the list anyway? Those entries keep it.')) return;
   L[kind].splice(i, 1); if (ui.ccDraft && ui.ccDraft[fld] === nm) ui.ccDraft[fld] = '';
-  save(); ccListForm(kind);
+  if(!save())return; ccListForm(kind);
 }
 function ccListAdd(kind){
   let v = val('ccl_new').trim(); if (!v) return toast('Type the new choice first');
   const L = ccLists();
   if (kind === 'cashback'){ v = Math.min(100, Math.max(0, parseFloat(v))); if (!isFinite(v)) return toast('Enter a valid cashback %'); }
   if (!L[kind].some(x => String(x).toLowerCase() === String(v).toLowerCase())) L[kind].push(v);
-  if (kind === 'cashback') L[kind].sort((a,b)=>a-b); save(); ccListForm(kind);
+  if (kind === 'cashback') L[kind].sort((a,b)=>a-b); if(!save())return; ccListForm(kind);
 }
 function ccListRename(kind, i){   // the ✎ Edit button of the Card_Type / Mode / CashBack % lists (it called a function that did not exist); entries using the old value follow the new one
   const L = ccLists(), old = L[kind][i], fld = kind === 'types' ? 'cardType' : kind === 'modes' ? 'mode' : 'cashback', isCb = kind === 'cashback';
@@ -1411,7 +1438,7 @@ function ccListRename(kind, i){   // the ✎ Edit button of the Card_Type / Mode
   L[kind][i] = n; if (isCb) L[kind].sort((a, b) => a - b);
   S.cards.forEach(c => { if (isCb ? Number(c[fld]) === Number(old) : String(c[fld]).toLowerCase() === String(old).toLowerCase()) c[fld] = n; });
   if (ui.ccDraft && String(ui.ccDraft[fld]).toLowerCase() === String(old).toLowerCase()) ui.ccDraft[fld] = n;
-  save(); ccListForm(kind);
+  if(!save())return; ccListForm(kind);
 }
 function ccListDone(){ const d = ui.ccDraft; ui.ccDraft = null; ccForm(ui.ccEditId || 0, d); }
 function ccSave(id){
@@ -1429,24 +1456,24 @@ function ccSave(id){
   let savedId;
   if (id){ Object.assign(existing, rec); savedId = existing.id; }
   else { savedId = S.nextId++; S.cards.push({id: savedId, ...rec}); }
-  save(); closeSheet(); render();
+  if(!save())return; closeSheet(); render();
   if (requestTxnAdd){
     // __define-ocg__: choosing Added_Txn=Yes launches the same transaction-creation workflow as the bulk Added: Yes action.
     ui.pick.cc = {[savedId]: 1};
     ccAddTxnForm();
   } else toast('Entry saved');
 }
-function ccDel(id){ if (!confirm('Delete this entry?')) return; S.cards = S.cards.filter(c => c.id !== id); delete ui.pick.cc[id]; save(); closeSheet(); render(); toast('Entry deleted'); }
+function ccDel(id){ if (!confirm('Delete this entry?')) return; S.cards = S.cards.filter(c => c.id !== id); delete ui.pick.cc[id]; if(!save())return; closeSheet(); render(); toast('Entry deleted'); }
 function delCcSel(){      // bulk delete: removes every ticked entry on the Cards tab after one confirmation
   const ids = pickIds('cc'); if (!ids.length) return;
   const n = ids.length, word = n === 1 ? 'entry' : 'entries';
   if (!confirm('Delete ' + n + ' selected ' + word + '? This cannot be undone.')) return;
-  S.cards = S.cards.filter(c => !ids.includes(c.id)); ui.pick.cc = {}; save(); render(); toast(n + ' ' + word + ' deleted');
+  S.cards = S.cards.filter(c => !ids.includes(c.id)); ui.pick.cc = {}; if(!save())return; render(); toast(n + ' ' + word + ' deleted');
 }
 function ccMark(on){     // plain Yes / No marking (the Added_Txn dropdown of an entry does the same for one entry)
   const ids = pickIds('cc'); if (!ids.length) return;
   S.cards.forEach(c => { if (ids.includes(c.id)) c.added = on; });
-  ui.pick.cc = {}; save(); render(); toast(ids.length + ' marked Added_Txn = ' + (on ? 'Yes' : 'No'));
+  ui.pick.cc = {}; if(!save())return; render(); toast(ids.length + ' marked Added_Txn = ' + (on ? 'Yes' : 'No'));
 }
 function ccDerive(todo){   // todo: card entries, oldest first -> what their Transactions line shows
   const total = Math.round(todo.reduce((a, c) => a + c.amount, 0) * 100) / 100, date = todo[todo.length - 1].date, one = todo.length === 1;
@@ -1495,7 +1522,7 @@ function ccAddTxn(ids){
     S.transactions.push(moved);
   }
   S.cards = S.cards.filter(c => !ids.includes(c.id));      // moved: the entries leave Daily Card Exp (the Transactions line is now the only copy)
-  ui.pick.cc = {}; save(); closeSheet();
+  ui.pick.cc = {}; if(!save())return; closeSheet();
   ui.f = {...ui.f, year: date.slice(0, 4), month: String(+date.slice(5, 7)), type: '', cat: '', q: '', person: ''};     // so the new transaction is in view
   setTimeout(() => { go('ledger'); toast((ids.length > 1 ? ids.length + ' entries merged into 1 transaction' : 'Added to Transactions') + ' · removed from Daily Card Exp'); }, 160);
 }
@@ -1617,9 +1644,9 @@ function lockSetup(len, keepDelay){      // choose a PIN, then type it again
     return '';
   }});
 }
-function lockVerify(then, title){      // asks for the current PIN before a change
+function lockVerify(then, title, onCancel){      // asks for the current PIN before a change
   const c = lockCfg(); if (!c) return then();
-  pinPad({title: title || 'Enter your PIN', sub: 'Your current PIN', len: c.len, cancel: () => padClose(), bio: title === 'Enter PIN to change data' ? () => { padClose(); then(); } : null, onPin: async pin => { const err = await lockCheck(pin); if (err) return err; padClose(); then(); return ''; }});
+  pinPad({title: title || 'Enter your PIN', sub: 'Your current PIN', len: c.len, cancel: () => {padClose();if(onCancel)onCancel();}, bio: title === 'Enter PIN to change data' ? () => { padClose(); then(); } : null, onPin: async pin => { const err = await lockCheck(pin); if (err) return err; padClose(); then(); return ''; }});
 }
 const lockChange = () => lockVerify(() => lockSetup(lockCfg().len === 6 ? 6 : 4, true), 'Change PIN');
 function lockRemove(){ lockVerify(() => { if (confirm('Turn off the app lock? Anyone who opens the app will then see your data.')){ writeUnlockClear(); lockSave(null); render(); toast('App lock is off'); } }, 'Turn off app lock'); }
@@ -1634,36 +1661,55 @@ function writeUnlockClear(){ writeUnlockedUntil = 0; }
    Navigation/view/filter actions are left alone. When the lock is enabled,
    buttons/inputs whose handlers actually add, edit, delete, import, or otherwise
    change ledger data ask for the PIN before their existing handler runs. */
-const WRITE_HANDLER_RE = /\b(?:save[A-Za-z0-9_]*|del[A-Za-z0-9_]*|delete[A-Za-z0-9_]*|add[A-Za-z0-9_]*|copyDo|ccDel|ccMark|pApprove|pReject|gApproveSel|gRejectSel|gDo|resetGo|resetAll|rescueReset|importJSON|restoreFile|autoProfile|driveImport|ccAddTxn|syncRun)\s*\(/i;
-let writeGateBusy = false;
-function isWriteHandler(code){ return !!code && WRITE_HANDLER_RE.test(code); }
-function gateUserWrite(el, attr, ev){
-  const code = el && el.getAttribute ? el.getAttribute(attr) : '';
-  if (!isWriteHandler(code) || !lockCfg()) return false;
-  if (writeGateBusy || $('lockscr')) { ev.preventDefault(); ev.stopImmediatePropagation(); return true; }
-  ev.preventDefault(); ev.stopImmediatePropagation();
-  const fn = attr === 'onclick' ? el.onclick : el.onchange;
-  if (typeof fn !== 'function') return true;
-  if (writeUnlockActive()){ fn.call(el, ev); return true; }
-  writeGateBusy = true;
-  lockVerify(() => { writeGateBusy = false; writeUnlockSet(); fn.call(el, ev); }, 'Enter PIN to change data');
-  setTimeout(() => { if (!$('lockscr')) writeGateBusy = false; }, 100);
+// UI mutations are explicit; automatic recurrence, notification capture and background sync keep running.
+const WRITE_ACTIONS=new Set([
+  'saveTx','delTx','copyDo','ccSave','ccDel','delCcSel','ccMark','ccAddTxn','ccMessageAdd','ccListAdd','ccListRename','ccListDel',
+  'customListAdd','customListRename','customListDel','catQuickAdd','catQuickEdit','catQuickDel','saveCat','delCat',
+  'autoProfile','saveProfile','profileDone','tabsDone','setTabsAll','setTabOn','salAutoToggle','saveSalaryUpdate','delSalRev','saveSalAdd','saveSalMonth','delSalMonth',
+  'pSet','cfPerson','saveApprove','pReject','gRejectSel','gDo','gUngroup','stPaste','stFile','stImport',
+  'importJSON','restoreFile','restoreImportBackup','resetGo','resetAll','rescueReset','logoutDo',
+  'driveImport','driveImportFile','saveDriveSetup','setReconnectMode','syncTurnOn','syncTurnOff','lockDelay','lockWriteDelay'
+]);
+const WRITE_UI_ONLY=new Set(['syncRun','pApprove','gApproveSel']);
+let writeGateBusy=false;
+function isWriteHandler(code){
+  if(!code)return false;
+  return Array.from(String(code).matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)).some(m=>WRITE_ACTIONS.has(m[1])||WRITE_UI_ONLY.has(m[1]));
+}
+function withLedgerWrite(action,onCancel){
+  if(!lockCfg())return action();
+  if($('lockscr')||writeGateBusy)return false;
+  if(writeUnlockActive())return action();
+  writeGateBusy=true;
+  lockVerify(()=>{writeGateBusy=false;writeUnlockSet();action();},'Enter PIN to change data',()=>{writeGateBusy=false;if(onCancel)onCancel();});
+  return false;
+}
+function installWriteGuards(){
+  WRITE_ACTIONS.forEach(name=>{
+    const original=window[name];
+    if(typeof original!=='function'||original.__writeGuarded)return;
+    const guarded=function(...args){return withLedgerWrite(()=>original.apply(this,args));};
+    guarded.__writeGuarded=true;window[name]=guarded;
+  });
+}
+function gateUserWrite(el,attr,ev){
+  const code=el&&el.getAttribute?el.getAttribute(attr):'';
+  if(!isWriteHandler(code)||!lockCfg())return false;
+  ev.preventDefault();ev.stopImmediatePropagation();
+  const fn=attr==='onclick'?el.onclick:el.onchange;
+  if(typeof fn!=='function')return true;
+  withLedgerWrite(()=>fn.call(el,ev),()=>{if(attr==='onchange'&&!$('sheet'))render();});
   return true;
 }
-document.addEventListener('click', e => {
-  let el = e.target && e.target.closest ? e.target.closest('[onclick]') : null;
-  if (el) gateUserWrite(el, 'onclick', e);
-}, true);
-document.addEventListener('change', e => {
-  let el = e.target && e.target.closest ? e.target.closest('[onchange]') : null;
-  if (el) gateUserWrite(el, 'onchange', e);
-}, true);
+document.addEventListener('click',e=>{const el=e.target?.closest?.('[onclick]');if(el)gateUserWrite(el,'onclick',e);},true);
+document.addEventListener('change',e=>{const el=e.target?.closest?.('[onchange]');if(el)gateUserWrite(el,'onchange',e);},true);
 function lockForgot(){      // the lock cannot be opened without the PIN, so the only way out is to erase this device's data (backups and Google Drive are not touched)
   if (!confirm('Forgot your PIN?\n\nThe only way back in is to erase everything stored on this device and turn the lock off. Your Excel / JSON backups and your Google Drive copy are not touched.\n\nErase this device and continue?')) return;
   if (!confirm('Last check: all data on this device will be deleted.')) return;
-  clearTimeout(syncTimer); syncSet({on: false, rt: '', linked: 0, base: 0, dirty: false, err: '', email: '', gname: ''}); devTok = null; clearDriveSession();
-  try { localStorage.removeItem(AUTH_KEY); } catch(e){} authMem = null;
-  S = seedState(); ui.salFy = null; ui.tab = 'home'; save(); lockSave(null); padClose(); render(); gateShow();
+  S=seedState();if(!save(false))return;purgeLedgerBackups();
+  clearTimeout(syncTimer);syncSet({on:false,rt:'',linked:0,base:0,dirty:false,err:'',email:'',gname:''});devTok=null;clearDriveSession();
+  try{localStorage.removeItem(AUTH_KEY);}catch(_){}authMem=null;
+  ui.salFy=null;ui.tab='home';lockSave(null);padClose();render();gateShow();
 }
 function vLock(){
   const c = lockCfg();
@@ -1761,11 +1807,11 @@ function salAutoBox(){
     </div>`;
 }
 function salAutoToggle(el){
-  if (!el.checked){ S.settings.salaryToTxn = false; save(); render(); return toast('Automatic salary is off. Lines already added stay in Transactions'); }
+  if (!el.checked){ S.settings.salaryToTxn = false; if(!save())return; render(); return toast('Automatic salary is off. Lines already added stay in Transactions'); }
   const prev = S.salTxnDone, prevFrom = S.salTxnFrom; S.settings.salaryToTxn = true; S.salTxnDone = []; S.salTxnFrom = ymNow();
   const plan = salSync(true);
   if (plan.created && !confirm('Add ' + plan.created + ' salary line' + (plan.created > 1 ? 's' : '') + ' from the Salary tab (current month onwards) to Transactions as Income now?\n\nPast months are not added.')){ S.settings.salaryToTxn = false; S.salTxnDone = prev; S.salTxnFrom = prevFrom; el.checked = false; return; }
-  const r = salSync(); save(); render(); toast(r.created ? r.created + ' salary line' + (r.created > 1 ? 's' : '') + ' added to Transactions' : 'Automatic salary is on');
+  const r = salSync(); if(!save())return; render(); toast(r.created ? r.created + ' salary line' + (r.created > 1 ? 's' : '') + ' added to Transactions' : 'Automatic salary is on');
 }
 const signed = (n, f=money) => (n >= 0 ? '+' : '−') + f(Math.abs(n));
 
@@ -1894,20 +1940,20 @@ function saveSalaryUpdate(editYm){
     if (from > nowM) return toast('Pick a month up to ' + ymLabel(nowM) + ', or use “From the effective month onwards”');
     if (S.salary.some(r => r.ym === from && r.ym <= n) && !confirm('This replaces the pay structure already recorded for ' + ymLabel(from) + ' (bonus kept). Continue?')) return;
     const ex = S.salary.find(r => r.ym === from); if (ex) Object.assign(ex, comp); else S.salary.push({ym:from, incentive:0, ...comp});
-    save(); closeSheet(); ui.salFy = fyLabel(from > n ? n : from); render(); return toast('Salary updated for ' + ymLabel(from));
+    if(!save())return; closeSheet(); ui.salFy = fyLabel(from > n ? n : from); render(); return toast('Salary updated for ' + ymLabel(from));
   }
   const start = ed && editYm < from ? editYm : from, prev = salStructBefore(start);
   const touched = []; for (let ym = start; ym <= n; ym = ymNext(ym)) if (S.salary.some(r => r.ym === ym)) touched.push(ym);
   if (touched.length && !confirm('This changes the pay structure of ' + touched.length + ' month(s) already recorded (' + ymLabel(touched[0]) + ' to ' + ymLabel(touched[touched.length-1]) + '). Any bonus you entered is kept. Continue?')) return;
   S.salRevs = S.salRevs.filter(v => v.ym !== editYm && v.ym !== from); S.salRevs.push({ym:from, ...SAL_BLANK, ...comp, incentive:0}); S.salRevs.sort((a,b) => a.ym.localeCompare(b.ym));
   salReapply(start, prev, n);   // records are only ever created up to the last completed month; this month's record appears when the month is over
-  save(); closeSheet(); ui.salFy = fyLabel(from > n ? n : from); render();
+  if(!save())return; closeSheet(); ui.salFy = fyLabel(from > n ? n : from); render();
   toast(from >= nowM ? 'Revision saved — it applies from ' + ymLabel(from) + ' (the month is added to Salary when it completes)' : ed ? 'Revision updated' : 'Salary updated');
 }
 function delSalRev(ym){
   if (!confirm('Delete the salary revision effective ' + ymLabel(ym) + '? Months already recorded from that date go back to the earlier pay structure (bonus kept).')) return;
   const prev = salStructBefore(ym); S.salRevs = (S.salRevs || []).filter(v => v.ym !== ym);
-  salReapply(ym, prev, ''); save(); closeSheet(); render(); toast('Revision deleted');
+  salReapply(ym, prev, ''); if(!save())return; closeSheet(); render(); toast('Revision deleted');
 }
 function salRevPanel(){
   const stored = (S.salRevs || []).slice(), rows = [];
@@ -1956,9 +2002,9 @@ function saveSalMonth(ym){
   if (r.basic <= 0) return toast('Enter your basic salary');
   const ex = S.salary.find(x => x.ym === ym);
   if (ex){ Object.assign(ex, r); delete ex.auto; } else { const pr = salSorted().filter(x => x.ym < ym).pop() || salCurrent() || SAL_BLANK; S.salary.push({ym, medIns: pr.medIns || 0, gratuity: pr.gratuity || 0, ...r}); }
-  save(); closeSheet(); render(); toast('Salary saved');
+  if(!save())return; closeSheet(); render(); toast('Salary saved');
 }
-function delSalMonth(ym){ if (!confirm('Delete the salary record for ' + ymLabel(ym) + '?')) return; S.salary = S.salary.filter(r => r.ym !== ym); save(); closeSheet(); render(); toast('Salary record deleted'); }
+function delSalMonth(ym){ if (!confirm('Delete the salary record for ' + ymLabel(ym) + '?')) return; S.salary = S.salary.filter(r => r.ym !== ym); if(!save())return; closeSheet(); render(); toast('Salary record deleted'); }
 
 /* ---------- budget ---------- */
 function vBudget(){   // one panel in Settings: budget tracker + the category list
@@ -2083,11 +2129,10 @@ async function logoutDo(){
     closeSheet(); toast('Saving to Drive…'); try { await syncRun(); } catch(e){}
     if (syncCfg().dirty && !confirm('Some recent changes could not be uploaded to Drive (offline?). Log out and clear anyway?')) return;
   }
-  clearTimeout(syncTimer); syncSet({on: false, rt: '', linked: 0, base: 0, dirty: false, err: '', email: '', gname: ''}); devTok = null; clearDriveSession();
-  try { localStorage.removeItem(AUTH_KEY); } catch(e){} authMem = null;
-  // Reset device-local security only after logout is confirmed.
-  lockSave(null); writeUnlockClear(); padClose(); lk.hiddenAt = 0;
-  S = seedState(); ui.salFy = null; save();
+  S=seedState();if(!save(false))return;purgeLedgerBackups();ui.salFy=null;
+  clearTimeout(syncTimer); syncSet({on:false,rt:'',linked:0,base:0,dirty:false,err:'',email:'',gname:''});devTok=null;clearDriveSession();
+  try{localStorage.removeItem(AUTH_KEY);}catch(_){}authMem=null;
+  lockSave(null);writeUnlockClear();padClose();lk.hiddenAt=0;
   closeSheet(); ui.tab = 'home'; render(); gateShow();
 }
 /* right after signing in (Google or guest): ask for the profile details once; Google's name is filled in already */
@@ -2104,9 +2149,10 @@ const TAB_KEYS = ['showSalary', 'showCashflow', 'showCards'];
 const needsTabsAsk = () => !S.settings.tabsAsked && !TAB_KEYS.some(k => k in S.settings);
 function maybeAskTabs(){ if (!authGet() || $('gate') || $('sheet') || $('welcome_overlay') || !needsTabsAsk()) return; tabsAsk(); }
 function tabsAsk(){   // shown once, right after signing in (and once for people who were already signed in)
-  const row = (k, name, hint) => `<label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;margin:10px 0"><input type="checkbox" id="tp_${k}" ${S.settings[k] === true ? 'checked' : ''} onchange="tabsPickSync()" style="width:20px;height:20px;margin:2px 0 0;flex:none"><span><b>${name}</b><br><span class="note" style="margin:0">${hint}</span></span></label>`;
-  sheet('Choose your tabs', `<p class="note" style="margin-top:0">The app starts simple: only <b>Dashboard</b>, <b>Transactions</b> and <b>Settings</b> are on. Switch on the tabs you need now. You can change this any time in <b>Settings → Tabs</b>.</p>
-    <p style="margin:0 0 2px"><button type="button" class="loadbtn light" id="tp_all" onclick="tabsPickAll()">${TAB_KEYS.every(k => S.settings[k] === true) ? '☐ Clear all' : '☑ Select all'}</button></p>
+  const initiallyChecked = k => S.settings[k] !== false;
+  const row = (k, name, hint) => `<label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;margin:10px 0"><input type="checkbox" id="tp_${k}" ${initiallyChecked(k) ? 'checked' : ''} onchange="tabsPickSync()" style="width:20px;height:20px;margin:2px 0 0;flex:none"><span><b>${name}</b><br><span class="note" style="margin:0">${hint}</span></span></label>`;
+  sheet('Choose your tabs', `<p class="note" style="margin-top:0">All optional tabs are selected by default. Uncheck any tab you do not need, then confirm with <b>Save &amp; continue</b>. You can change this any time in <b>Settings → Tabs</b>.</p>
+    <p style="margin:0 0 2px"><button type="button" class="loadbtn light" id="tp_all" onclick="tabsPickAll()">${TAB_KEYS.every(initiallyChecked) ? '☐ Clear all' : '☑ Select all'}</button></p>
     ${row('showSalary', 'Salary', 'Monthly pay, revisions and automatic salary entries')}${row('showCashflow', 'Cashflow', 'Money you gave or received, person by person')}${row('showCards', 'Inbox &amp; Daily Card Exp', 'Payments captured from notifications, and your daily card spends')}`,
     B('Skip','light','tabsDone(false)') + B('Save &amp; continue','','tabsDone(true)'));
 }
@@ -2114,11 +2160,11 @@ function tabsPickSync(){ const b = $('tp_all'); if (b) b.textContent = TAB_KEYS.
 function tabsPickAll(){ const all = TAB_KEYS.every(k => $('tp_' + k) && $('tp_' + k).checked); TAB_KEYS.forEach(k => { const e = $('tp_' + k); if (e) e.checked = !all; }); tabsPickSync(); }
 function tabsDone(ok){
   if (ok) TAB_KEYS.forEach(k => { const e = $('tp_' + k); S.settings[k] = !!(e && e.checked); });
-  S.settings.tabsAsked = true; save(); closeSheet(); render(); toast(ok ? 'Tabs saved' : 'Tabs stay off: switch them on in Settings → Tabs');
+  S.settings.tabsAsked = true; if(!save())return; closeSheet(); render(); toast(ok ? 'Tabs saved' : 'Tabs stay off: switch them on in Settings → Tabs');
 }
 function profileDone(save_){
   if (save_) S.settings = {...S.settings, name: val('o_name'), currency: val('o_cur') || '₹', incomeTarget: parseFloat($('o_tgt').value) || 0};
-  authSet({profileDone: 1}); if (save_) save(); closeSheet(); render(); if (save_) toast('Profile saved'); setTimeout(maybeAskTabs, 350);
+  if(save_&&!save())return; authSet({profileDone:1}); closeSheet(); render(); if (save_) toast('Profile saved'); setTimeout(maybeAskTabs, 350);
 }
 function gateGuest(){ authSet({mode: 'guest', profileDone: 0}); gateHide(); render(); welcomeReplay(true); }
 async function gateGoogle(){
@@ -2141,8 +2187,8 @@ const impOpen = () => !!ui.impOpen;   // Export & Import starts closed every tim
 function toggleImp(){ ui.impOpen = !ui.impOpen; render(); }
 const tabsOpen = () => !!ui.tabsOpen;   // the Tabs panel also starts closed
 function toggleTabsPanel(){ ui.tabsOpen = !ui.tabsOpen; render(); }
-function setTabsAll(on){ TAB_KEYS.forEach(k => S.settings[k] = !!on); save(); render(); toast(on ? 'All tabs are on' : 'Extra tabs are hidden'); }
-function setTabOn(key, on){ S.settings[key] = !!on; save(); render(); toast(({showSalary:'Salary tab', showCashflow:'Cashflow tab', showCards:'Inbox & Daily Card Exp tab'})[key] + (on ? ' is on' : ' is hidden')); }
+function setTabsAll(on){ TAB_KEYS.forEach(k => S.settings[k] = !!on); if(!save())return; render(); toast(on ? 'All tabs are on' : 'Extra tabs are hidden'); }
+function setTabOn(key, on){ S.settings[key] = !!on; if(!save())return; render(); toast(({showSalary:'Salary tab', showCashflow:'Cashflow tab', showCards:'Inbox & Daily Card Exp tab'})[key] + (on ? ' is on' : ' is hidden')); }
 function vSettings(){
   const s = S.settings;
   return topbar('Settings', 'Profile, budget, categories, Excel export and import') + `
@@ -2168,13 +2214,14 @@ function vSettings(){
     <label style="display:flex;align-items:center;gap:10px;cursor:pointer;margin:6px 0;font-weight:600"><input type="checkbox" ${salaryOn() ? 'checked' : ''} onchange="setTabOn('showSalary',this.checked)" style="width:18px;height:18px;margin:0;flex:none"> Salary tab</label>
     <label style="display:flex;align-items:center;gap:10px;cursor:pointer;margin:6px 0;font-weight:600"><input type="checkbox" ${cashflowOn() ? 'checked' : ''} onchange="setTabOn('showCashflow',this.checked)" style="width:18px;height:18px;margin:0;flex:none"> Cashflow tab</label>
     <label style="display:flex;align-items:center;gap:10px;cursor:pointer;margin:6px 0;font-weight:600"><input type="checkbox" ${cardsOn() ? 'checked' : ''} onchange="setTabOn('showCards',this.checked)" style="width:18px;height:18px;margin:0;flex:none"> Inbox &amp; Daily Card Exp tab (Credit Card / Daily Expenses)</label>
-    <p class="note" style="margin:6px 0 0">All three are off until you switch them on. Switching a tab off hides the whole tab: its data is kept and comes back when you switch it on again. Payments captured from notifications keep waiting in the Inbox meanwhile.</p>` : ''}</div>
+    <p class="note" style="margin:6px 0 0">Choose which optional tabs to show. Switching a tab off hides the whole tab: its data is kept and comes back when you switch it on again. Payments captured from notifications keep waiting in the Inbox meanwhile.</p>` : ''}</div>
   <div class="panel"><h3 role="button" tabindex="0" aria-expanded="${impOpen()}" style="cursor:pointer" onclick="toggleImp()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleImp()}"><span>🗄️</span> Export & Import <span aria-hidden="true" style="margin-left:auto;font-size:20px;line-height:1;transition:transform .2s;${impOpen() ? 'transform:rotate(180deg)' : ''}">▾</span></h3>${impOpen() ? `
-    <p class="note" style="margin-top:0">One Excel file holds everything: dashboard with charts, every tab with live formulas, and all your data. Export it, edit it in Excel (add rows, fix amounts, change budgets) and import it back here. JSON is a full backup of the app (including the Inbox) that restores exactly as it was. Your data lives in this browser, so export now and then to keep a copy.</p>
+    <p class="note" style="margin-top:0">Excel contains the five report sheets with live formulas; use JSON for a complete ledger backup. Export, edit and import again. Excel imports with invalid rows are blocked and the affected rows are listed. Review the balance comparison and duplicate warnings before confirming. Your previous ledger is saved as a local recovery backup. If the import fails or is cancelled, the prior checkpoint is retained. Download a separate copy for protection outside this browser. JSON is a full backup of the app (including the Inbox) that restores exactly as it was. Your data lives in this browser, so export now and then to keep a copy.</p>
     <p style="display:flex;gap:8px;flex-wrap:wrap"><button class="loadbtn" onclick="exportXlsx()">📊 Export to Excel (.xlsx)</button><button class="loadbtn light" onclick="$('imp').click()">⬆ Import from Excel</button></p>
     <p style="display:flex;gap:8px;flex-wrap:wrap;margin-top:0"><button class="loadbtn" onclick="exportJSON()">📦 Export to JSON (.json)</button><button class="loadbtn light" onclick="$('impj').click()">⬆ Import from JSON</button></p>
     <p style="display:flex;gap:8px;flex-wrap:wrap;margin-top:0"><button class="loadbtn light" onclick="driveExport()">☁ Save to Google Drive</button><button class="loadbtn light" onclick="driveImport()">☁ Import from Google Drive</button>${isNative() || GOOGLE.webClientId ? '' : `<button class="loadbtn light" onclick="driveSetup()">⚙ Drive setup</button>`}</p>
-    <p class="note" style="margin:0 0 8px">${driveStatus()}</p>` : ''}
+    <p class="note" style="margin:0 0 8px">${driveStatus()}</p>
+    ${importBackupGet() ? `<p class="note" style="margin:8px 0 4px">Local pre-import backup · ${esc(new Date(importBackupGet().at).toLocaleString())}</p><p style="display:flex;gap:8px;flex-wrap:wrap"><button class="loadbtn light" onclick="downloadImportBackup()">⬇ Download recovery JSON</button><button class="loadbtn light" onclick="restoreImportBackup()">↶ Restore pre-import backup</button></p>` : ''}` : ''}
     <input id="imp" type="file" accept=".xlsx,.xlsm,.json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onchange="restoreFile(this.files[0]);this.value=''"><input id="impj" type="file" accept=".json,application/json" hidden onchange="importJSON(this.files[0]);this.value=''"></div>
   ${vBudget()}
   <div class="panel"><h3><span>♻️</span> Clear all data</h3><p style="margin:0 0 8px;padding:8px 10px;border-radius:8px;background:var(--red-tint);color:var(--red);font-size:12.5px;font-weight:600">⚠ Warning: this cannot be undone.</p><p class="note" style="margin-top:0">Deletes every transaction, cashflow entry, salary month and setting stored in this browser and starts again from an empty ledger. Export to Excel first if you want a copy.</p>
@@ -2225,7 +2272,7 @@ function vGuide(){
   <li>Month lists run from January to December. Select the financial year in the Salary tab.</li></ul>
   <h4>10 · Backup and Excel</h4>
   <ul><li><b>Settings → Export to Excel</b> (five ledger sheets with live formulas; not a full backup) or <b>Export to JSON</b> (full backup). <b>Import</b> brings an edited file back. Google users can also save to Drive.</li>
-  <li>Excel includes calculation expressions and recurring repeat days. Edit the numeric Amount if changing a calculation; the expression is reference text. Inbox, Daily Card Expense, recurrence history and device preferences are not fully restored by Excel. Use JSON for ledger backups. In Excel keep the header names and add rows right under the last row, with real Excel dates. A Cashflow line has Type <b>Cashflow</b>, <b>Cashflow</b> = Given or Received, and a <b>Person</b> (a Received amount is negative).</li>
+  <li>Excel includes calculation expressions and recurring repeat days. Edit the numeric Amount if changing a calculation; the expression is reference text. Inbox, Daily Card Expense, recurrence history and device preferences are not fully restored by Excel. Use JSON for ledger backups. The Amount cell is authoritative; stale calculator expressions are cleared on import. Excel/JSON imports show a preview and save a local recovery copy first; use Export &amp; Import to restore or download it. Recovery data is removed when you clear data or log out. In Excel keep the header names and add rows right under the last row, with real Excel dates. A Cashflow line has Type <b>Cashflow</b>, <b>Cashflow</b> = Given or Received, and a <b>Person</b> (a Received amount is negative).</li>
   <li><b>App lock</b> (Settings): set a PIN, then enable Fingerprint on Android or Device verification (Chrome) on HTTPS with a supported authenticator. Biometrics are requested first; PIN fallback is available. Modification authorization lasts five minutes. Chrome may use a device PIN or face verification. <b>Clear everything</b> cannot be undone, so export first.</li></ul>
   ${authGet() && !authGet().profileDone ? '<div id="guide_profile_end" aria-hidden="true" style="height:1px;pointer-events:none"></div>' : ''}
   </details>`;
@@ -2334,9 +2381,9 @@ function customListForm(kind, sourceId){
     ${arr.map((n,i)=>`<div class="rowline" style="padding:6px 0;border-bottom:1px solid var(--card-line);align-items:center"><span>${esc(n)}${used(n)?` <small class="m">· used in ${used(n)}</small>`:''}</span><span style="display:flex;gap:5px">${B('✎ Edit','light',`customListRename('${kind}',${i})`)}${B('✕ Delete','danger',`customListDel('${kind}',${i})`)}</span></div>`).join('')||'<p class="note">The list is empty.</p>'}
     <label>Add a choice</label><div style="display:flex;gap:6px"><input id="custom_new" placeholder="New ${label}" style="flex:1"><button class="loadbtn" onclick="customListAdd('${kind}')">Add</button></div>`, B('Done','','customListDone()'));
 }
-function customListAdd(kind){const v=val('custom_new');if(!v)return toast('Enter a choice first');const a=customLists()[kind];if(a.some(x=>x.toLowerCase()===v.toLowerCase()))return toast('Choice already exists');a.push(v);save();customListForm(kind,ui.customReturn&&ui.customReturn.sourceId);}
-function customListRename(kind,i){const a=customLists()[kind],old=a[i],v=prompt('Edit choice',old);if(v===null)return;const n=v.trim();if(!n)return toast('Choice cannot be empty');if(a.some((x,j)=>j!==i&&x.toLowerCase()===n.toLowerCase()))return toast('Choice already exists');a[i]=n;if(kind==='people')S.lending.forEach(x=>{if(x.name===old)x.name=n;});else S.transactions.forEach(x=>{if(x.payment===old)x.payment=n;});save();customListForm(kind,ui.customReturn&&ui.customReturn.sourceId);}
-function customListDel(kind,i){const a=customLists()[kind],n=a[i];if(!confirm('Remove "'+n+'" from the choices? Existing entries will keep this value.'))return;a.splice(i,1);save();customListForm(kind,ui.customReturn&&ui.customReturn.sourceId);}
+function customListAdd(kind){const v=val('custom_new');if(!v)return toast('Enter a choice first');const a=customLists()[kind];if(a.some(x=>x.toLowerCase()===v.toLowerCase()))return toast('Choice already exists');a.push(v);if(!save())return;customListForm(kind,ui.customReturn&&ui.customReturn.sourceId);}
+function customListRename(kind,i){const a=customLists()[kind],old=a[i],v=prompt('Edit choice',old);if(v===null)return;const n=v.trim();if(!n)return toast('Choice cannot be empty');if(a.some((x,j)=>j!==i&&x.toLowerCase()===n.toLowerCase()))return toast('Choice already exists');a[i]=n;if(kind==='people')S.lending.forEach(x=>{if(x.name===old)x.name=n;});else S.transactions.forEach(x=>{if(x.payment===old)x.payment=n;});if(!save())return;customListForm(kind,ui.customReturn&&ui.customReturn.sourceId);}
+function customListDel(kind,i){const a=customLists()[kind],n=a[i];if(!confirm('Remove "'+n+'" from the choices? Existing entries will keep this value.'))return;a.splice(i,1);if(!save())return;customListForm(kind,ui.customReturn&&ui.customReturn.sourceId);}
 function customListDone(){const c=ui.customReturn;ui.customReturn=null;if(!c)return;txRestore(c.form);}
 function txForm(id, pre){
   ui.txEditId=id||0;
@@ -2348,7 +2395,7 @@ function txForm(id, pre){
     <div id="row_cf"><label>Given or Received</label><select id="f_cft">${opts(['Given','Received'],t.cf||'Given')}</select>
       <label>Person</label>${customPickHtml('f_person','people',isCf?t.name:'')}</div>
     <div id="row_desc"><label>Description</label><input id="f_desc" value="${esc(isCf?'':t.description)}"></div>
-    <label>Amount</label><input id="f_amt" type="text" inputmode="text" step="any" placeholder="e.g. 120+80" value="${esc(t.amountExpression || amt)}"><small id="f_amt_preview" class="note" style="display:block;font-size:11px;margin-top:3px">Calculation result will appear here.</small>
+    <label>Amount</label><input id="f_amt" type="text" inputmode="text" step="any" placeholder="e.g. 120+80" value="${esc(matchedExpression(t.amountExpression,Number(amt)) || amt)}"><small id="f_amt_preview" class="note" style="display:block;font-size:11px;margin-top:3px">Calculation result will appear here.</small>
     <div id="row_cat"><label>Category</label><select id="f_cat" onchange="catPick(this)"></select></div>
     <label>Payment mode</label>${customPickHtml('f_pay','payments',t.payment)}
     <label>Notes</label><input id="f_notes" value="${esc(t.notes)}">`,
@@ -2374,9 +2421,9 @@ function catListForm(){
   const kind=$('f_type')?.value==='Income'?'Income':'Expense', arr=S.categories.filter(c=>c.kind===kind).sort((a,b)=>a.name.localeCompare(b.name));
   sheet('Edit Category list', `<p class="note" style="margin-top:0">Add, edit or delete choices. Existing transactions keep their saved category if a choice is removed.</p>${arr.map(c=>`<div class="rowline" style="padding:6px 0;border-bottom:1px solid var(--card-line);align-items:center"><span>${esc(c.name)}</span><span style="display:flex;gap:5px">${B('✎ Edit','light',`catQuickEdit('${esc(c.name)}')`)}${B('✕ Delete','danger',`catQuickDel('${esc(c.name)}')`)}</span></div>`).join('')||'<p class="note">The list is empty.</p>'}<label>Add a choice</label><div style="display:flex;gap:6px"><input id="cat_list_new" placeholder="New category" style="flex:1"><button class="loadbtn" onclick="catQuickAdd()">Add</button></div>`, B('Done','','catListDone()'));
 }
-function catQuickAdd(){const n=val('cat_list_new').trim();if(!n)return toast('Enter a category first');const kind=$('f_type')?.value==='Income'?'Income':'Expense';if(S.categories.some(c=>c.kind===kind&&c.name.toLowerCase()===n.toLowerCase()))return toast('Category already exists');S.categories.push({name:n,kind,budget:0,monthly:false,monthlyLast:''});save();catListForm();}
-function catQuickDel(name){const kind=$('f_type')?.value==='Income'?'Income':'Expense';if(!confirm('Delete "'+name+'"? Existing transactions keep the name.'))return;S.categories=S.categories.filter(c=>!(c.name===name&&c.kind===kind));save();catListForm();}
-function catQuickEdit(old){const n=prompt('Edit category',old);if(n===null)return;const v=n.trim();if(!v)return toast('Category cannot be empty');const kind=$('f_type')?.value==='Income'?'Income':'Expense';if(S.categories.some(c=>c!==S.categories.find(x=>x.name===old)&&c.kind===kind&&c.name.toLowerCase()===v.toLowerCase()))return toast('Category already exists');const c=S.categories.find(x=>x.name===old&&x.kind===kind);if(c){S.transactions.forEach(t=>{if(t.category===old)t.category=v;});c.name=v;save();catListForm();}}
+function catQuickAdd(){const n=val('cat_list_new').trim();if(!n)return toast('Enter a category first');const kind=$('f_type')?.value==='Income'?'Income':'Expense';if(S.categories.some(c=>c.kind===kind&&c.name.toLowerCase()===n.toLowerCase()))return toast('Category already exists');S.categories.push({name:n,kind,budget:0,monthly:false,monthlyLast:''});if(!save())return;catListForm();}
+function catQuickDel(name){const kind=$('f_type')?.value==='Income'?'Income':'Expense';if(!confirm('Delete "'+name+'"? Existing transactions keep the name.'))return;S.categories=S.categories.filter(c=>!(c.name===name&&c.kind===kind));if(!save())return;catListForm();}
+function catQuickEdit(old){const n=prompt('Edit category',old);if(n===null)return;const v=n.trim();if(!v)return toast('Category cannot be empty');const kind=$('f_type')?.value==='Income'?'Income':'Expense';if(S.categories.some(c=>c!==S.categories.find(x=>x.name===old)&&c.kind===kind&&c.name.toLowerCase()===v.toLowerCase()))return toast('Category already exists');const c=S.categories.find(x=>x.name===old&&x.kind===kind);if(c){S.transactions.forEach(t=>{if(t.category===old)t.category=v;});c.name=v;if(!save())return;catListForm();}}
 function catListDone(){const c=ui.customReturn;ui.customReturn=null;if(!c)return;txRestore({...c.form,id:c.id});}
 
 // Safely evaluate basic arithmetic entered in the transaction amount field.
@@ -2423,7 +2470,8 @@ function saveTx(id){
   if (isCf){ name = $('f_person').value==='__new' ? val('f_person_new') : $('f_person').value; if (!name || name.startsWith('__')) return toast('Pick or enter a person'); }
   else if (!$('f_cat').value) return toast('Pick a category');
   const pay = $('f_pay').value==='__new' ? val('f_pay_new') : $('f_pay').value; if(!pay && $('f_pay').value==='__new') return toast('Enter a payment mode'); if(pay && !customLists().payments.some(x=>x.toLowerCase()===pay.toLowerCase())) customLists().payments.push(pay);
-  const date = $('f_date').value||today(), old = id ? S.transactions.find(t=>t.id===id) : null;
+  const date = storedDate($('f_date').value||today()), old = id ? S.transactions.find(t=>t.id===id) : null;
+  if(!date) return toast('Enter a valid calendar date');
   if (isCf){
     if(!customLists().people.some(x=>x.toLowerCase()===name.toLowerCase())) customLists().people.push(name);
     const rec = {date, name:canonName(name, S.lending), type:$('f_cft').value, amount, notes:val('f_notes'), payment:pay};
@@ -2432,9 +2480,9 @@ function saveTx(id){
     const rec = {date, description:val('f_desc'), type, category:$('f_cat').value, amount, amountExpression, payment:pay, notes:val('f_notes')};
     if (old){ delete old.cf; delete old.name; Object.assign(old, rec); } else S.transactions.push({id:S.nextId++, ...rec});
   }
-  save(); closeSheet(); render(); toast(isCf ? 'Cashflow entry saved' : 'Transaction saved');
+  if(!save())return; closeSheet(); render(); toast(isCf ? 'Cashflow entry saved' : 'Transaction saved');
 }
-function delTx(id){ if (!confirm('Delete this transaction?')) return; S.transactions = S.transactions.filter(t=>t.id!==id); save(); closeSheet(); render(); toast('Transaction deleted'); }
+function delTx(id){ if (!confirm('Delete this transaction?')) return; S.transactions = S.transactions.filter(t=>t.id!==id); if(!save())return; closeSheet(); render(); toast('Transaction deleted'); }
 
 function catForm(name){
   const c = name ? S.categories.find(x=>x.name===name) : {name:'',kind:'Expense',budget:0};
@@ -2457,7 +2505,7 @@ function saveCat(old){
   if (was) Object.assign(was, {kind, budget, monthly, monthlyDay, monthlyLast: monthly ? (was.monthlyLast || '') : ''}); else S.categories.push({name, kind, budget, monthly, monthlyDay, monthlyLast: ''});
   const added = monthly ? recurSweep() : 0;
   if (!old) ui.catOpen = true;      // a new category: show the list so it can be seen
-  save(); closeSheet(); render(); toast(added ? 'Category saved · ' + added + ' added to Inbox' : 'Category saved');
+  if(!save())return; closeSheet(); render(); toast(added ? 'Category saved · ' + added + ' added to Inbox' : 'Category saved');
 }
 function toggleCats(){   // the expense category list is folded away until the arrow is tapped
   ui.catOpen = !ui.catOpen;
@@ -2465,11 +2513,11 @@ function toggleCats(){   // the expense category list is folded away until the a
   if (b) b.hidden = !ui.catOpen;
   if (t) t.setAttribute('aria-expanded', ui.catOpen ? 'true' : 'false');
 }
-function delCat(name){ if (!confirm('Delete "'+name+'"? Existing transactions keep the name.')) return; S.categories = S.categories.filter(c=>c.name!==name); save(); closeSheet(); render(); toast('Category deleted'); }
+function delCat(name){ if (!confirm('Delete "'+name+'"? Existing transactions keep the name.')) return; S.categories = S.categories.filter(c=>c.name!==name); if(!save())return; closeSheet(); render(); toast('Category deleted'); }
 
 /* ---------- settings actions ---------- */
-function autoProfile(){ S.settings = {...S.settings, name:val('s_name'), currency:val('s_cur')||'₹', incomeTarget:parseFloat($('s_tgt').value)||0}; save(); render(); toast('Profile updated'); }
-function saveProfile(){ S.settings = {name:val('s_name'), currency:val('s_cur')||'₹', incomeTarget:parseFloat($('s_tgt').value)||0}; save(); render(); toast('Profile saved'); }
+function autoProfile(){ S.settings = {...S.settings, name:val('s_name'), currency:val('s_cur')||'₹', incomeTarget:parseFloat($('s_tgt').value)||0}; if(!save())return; render(); toast('Profile updated'); }
+function saveProfile(){ S.settings = {...S.settings, name:val('s_name'), currency:val('s_cur')||'₹', incomeTarget:parseFloat($('s_tgt').value)||0}; if(!save())return; render(); toast('Profile saved'); }
 let CAP_PLUGINS = null;
 async function download(name, text, type){
   const cap = window.Capacitor;
@@ -2489,21 +2537,84 @@ function exportJSON(){
   download('Finance_Backup_' + today() + '.json', JSON.stringify(S, null, 2), 'application/json');
   toast('JSON backup ready');
 }
+const IMPORT_BACKUP_KEY=KEY+'_pre_import';
+function importBackupGet(){
+  try{const b=JSON.parse(localStorage.getItem(IMPORT_BACKUP_KEY)||'null');return b&&typeof b.at==='string'&&Number.isFinite(Date.parse(b.at))&&b.data&&Array.isArray(b.data.transactions)&&Array.isArray(b.data.categories)&&b.data.settings?b:null;}catch(_){return null;}
+}
+function clearImportBackup(){try{localStorage.removeItem(IMPORT_BACKUP_KEY);}catch(_){}}
+function purgeLedgerBackups(){
+  clearImportBackup();
+  try{for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i);if(k&&k.startsWith(KEY+'_damaged_'))localStorage.removeItem(k);}}catch(_){}
+}
+function rollbackImportBackup(checkpoint){
+  try{
+    if(localStorage.getItem(IMPORT_BACKUP_KEY)===checkpoint.previous)return true;
+    if(checkpoint.previous===null)localStorage.removeItem(IMPORT_BACKUP_KEY);
+    else localStorage.setItem(IMPORT_BACKUP_KEY,checkpoint.previous);
+    if(localStorage.getItem(IMPORT_BACKUP_KEY)!==checkpoint.previous)throw Error('backup recovery verification failed');
+    return true;
+  }catch(_){toast('Ledger unchanged, but the earlier recovery checkpoint could not be restored. Download the available recovery backup now.');return false;}
+}
+function makeImportBackup(){
+  let checkpoint=null;
+  try{
+    checkpoint={previous:localStorage.getItem(IMPORT_BACKUP_KEY)};
+    const raw=JSON.stringify({at:new Date().toISOString(),data:S});
+    localStorage.setItem(IMPORT_BACKUP_KEY,raw);
+    if(localStorage.getItem(IMPORT_BACKUP_KEY)!==raw)throw Error('backup verification failed');
+    return checkpoint;
+  }catch(_){toast('Import cancelled: unable to verify a safe local backup. Export JSON, free device storage, then try again.');if(checkpoint)rollbackImportBackup(checkpoint);return null;}
+}
+function commitProtectedImport(next,prepare){
+  const previous=S,checkpoint=makeImportBackup();
+  if(!checkpoint)return false;
+  try{
+    S=next;if(prepare)prepare();
+    if(save())return true;
+  }catch(e){console.error(e);toast('Import cancelled: data could not be applied. Previous ledger retained.');}
+  S=previous;rollbackImportBackup(checkpoint);return false;
+}
+function downloadImportBackup(){
+  const b=importBackupGet();if(!b)return toast('No pre-import backup available');
+  download('Finance_Pre_Import_Backup_'+b.at.slice(0,10)+'.json',JSON.stringify(b.data,null,2),'application/json');
+}
+function restoreImportBackup(){
+  const b=importBackupGet();if(!b)return toast('No pre-import backup available');
+  const c=sanitize(b.data);if(!c.data||c.dropped)return toast('Recovery backup is damaged. Restore a verified JSON export instead.');
+  const next=migrate(c.data);
+  if(!confirm('Restore the local backup from '+new Date(b.at).toLocaleString()+'?\n\n'+importBalancePreview(next)+'\n\nThe current ledger will become the new recovery backup.'))return;
+  if(!commitProtectedImport(next))return;
+  ui.salFy=null;ui.sel={};render();toast('Pre-import backup restored');
+}
+function importBalancePreview(next){
+  const old=agg(S.transactions),a=agg(next.transactions);
+  const line=(label,b,c)=>label+': '+money(b)+' → '+money(c);
+  return ['Transactions: '+S.transactions.length+' → '+next.transactions.length,line('Income',old.income,a.income),line('Expense',old.expense,a.expense),line('Investment',old.inv,a.inv),line('Net Cashflow',old.cash,a.cash),line('Overall balance',old.net,a.net),'Salary months: '+S.salary.length+' → '+next.salary.length,'Categories: '+S.categories.length+' → '+next.categories.length,'Inbox entries: '+S.pending.length+' → '+next.pending.length].join('\n');
+}
+function importDuplicateCount(list){
+  const seen=new Set();let n=0;
+  for(const t of list){const k=JSON.stringify([t.date,t.type,t.category,t.amount,t.description,t.payment,t.notes,t.cf,t.name]);if(seen.has(k))n++;seen.add(k);}
+  return n;
+}
 function importJSON(f){
-  if (!f) return;
-  const r = new FileReader();
-  r.onload = () => {
-    try {
-      const d = JSON.parse(r.result);
-      if (!d || !Array.isArray(d.transactions) || !Array.isArray(d.categories) || !d.settings) throw 0;
-      const c = sanitize(d); if (!c.data) throw 0;
-      const cfN = c.data.transactions.filter(t => t.cf).length + (c.data.lending || []).length;
-      if (!confirm('Replace all current data with this JSON file?\n\nFound: ' + (c.data.transactions.filter(t => !t.cf && !(t.sys || (t.description === 'Cashflow' && t.category === CF_NAME))).length) + ' transactions, ' + cfN + ' cashflow entries, ' + c.data.categories.length + ' categories, ' + c.data.pending.length + ' in Inbox.' + (c.dropped ? '\n' + c.dropped + ' damaged entr' + (c.dropped === 1 ? 'y' : 'ies') + ' will be skipped.' : '') + '\n\nThis cannot be undone.')) return;
-      S = migrate(c.data); ui.salFy = null; ui.sel = {};
-      save(); render(); toast('Data imported from JSON');
-    } catch(e){ toast('That file is not a valid JSON export'); }
+  if(!f)return;
+  const authStamp=authGet()?.ts||0;
+  const r=new FileReader();
+  r.onload=()=>{
+    try{
+      const d=JSON.parse(r.result);
+      if(!d||!Array.isArray(d.transactions)||!Array.isArray(d.categories)||!d.settings)throw Error('not a ledger');
+      const c=sanitize(d);if(!c.data)throw Error('not a ledger');
+      const next=migrate(c.data),dups=importDuplicateCount(next.transactions);
+      withLedgerWrite(()=>{
+        if((authGet()?.ts||0)!==authStamp)return toast('Import cancelled because the account changed');
+        const msg='Replace all current data with this JSON file?\n\nFound: '+next.transactions.length+' transactions (including '+next.transactions.filter(t=>t.cf).length+' cashflow), '+next.categories.length+' categories, '+next.pending.length+' in Inbox.'+(c.dropped?'\n'+c.dropped+' damaged rows will be skipped.':'')+(dups?'\nWarning: '+dups+' identical transactions found; they will be kept.':'')+'\n\n'+importBalancePreview(next)+'\n\nA local pre-import backup will be saved first. It replaces the previous recovery checkpoint only if the import succeeds.';
+        if(!confirm(msg)||!commitProtectedImport(next))return;
+        ui.salFy=null;ui.sel={};render();toast('Data imported from JSON · recovery backup saved');
+      });
+    }catch(e){console.error(e);toast('That file is not a valid JSON export');}
   };
-  r.readAsText(f);
+  r.onerror=()=>toast('Could not read JSON file');r.readAsText(f);
 }
 function resetAsk(){
   const on = !!syncCfg().on, n = S.transactions.filter(t => !t.cf).length, l = S.transactions.filter(t => t.cf).length, sl = S.salary.length;
@@ -2515,9 +2626,9 @@ function resetAsk(){
 }
 function resetGo(){
   if (val('r_conf').toUpperCase() !== 'DELETE') return toast('Type DELETE to confirm');
-  S = seedState(); ui.salFy = null; save(); closeSheet(); render(); toast('All data cleared');
+  S=seedState();if(!save())return;purgeLedgerBackups();ui.salFy=null;closeSheet();render();toast('All data cleared');
 }
-function resetAll(){ if (!confirm('Delete ALL data stored in this browser and start with an empty ledger? This cannot be undone.')) return; S = seedState(); ui.salFy = null; save(); render(); toast('All data cleared'); }
+function resetAll(){ if (!confirm('Delete ALL data stored in this browser and start with an empty ledger? This cannot be undone.')) return; S=seedState();if(!save())return;purgeLedgerBackups();ui.salFy=null;render();toast('All data cleared'); }
 
 
 /* ---------- Excel (.xlsx) export: tiny writer, works offline, no libraries ---------- */
@@ -3092,7 +3203,7 @@ function xSet(sb){
 }
 
 function sampleLedger(){   // what the Excel template shows: 5 sample entries, kept in the app's own shape so every sheet (and its formulas) agrees with every other
-  const d = JSON.parse(JSON.stringify(S)); delete d.extra; d.salRevs = []; d.lastChanged = today(); let id = 1;
+  const d = seedState(); d.salRevs = []; d.lastChanged = today(); let id = 1;
   const row = (date, description, category, type, payment, amount, cf, name) => { const t = {id:id++, date, description, type, category, amount, payment, notes:'Sample template row'}; if (cf){ t.cf = cf; t.name = name; cfFix(t); } return t; };
   d.transactions = [
     row('2026-01-05','Salary received','Other Income','Income','Net Banking',50000),
@@ -3335,7 +3446,7 @@ async function syncApply(remote, tok){
   const j = await (await gapi(`https://www.googleapis.com/drive/v3/files/${remote.id}?alt=media`, {}, tok)).json();
   const c = sanitize(j && j.data); if (!c.data) throw new Error('The file in Drive is not a ledger backup');
   syncApplying = true;
-  try { S = migrate(c.data); ui.salFy = null; ui.sel = {}; save(); } finally { syncApplying = false; }
+  try { S=migrate(c.data); if(!save())throw Error('Local storage save failed; Drive copy was not applied'); ui.salFy=null;ui.sel={}; } finally { syncApplying=false; }
   syncSet({base: remote.rev, dirty: false, linked: 1, last: new Date().toISOString(), verifiedAt:new Date().toISOString(), err: ''});
   render(); return 'down';
 }
@@ -3490,16 +3601,20 @@ async function xReadBook(buf){
   for (const sh of wb.getElementsByTagNameNS('*', 'sheet')){
     const rid = sh.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') || sh.getAttribute('r:id'); let tgt = relMap[rid]; if (!tgt) continue;
     tgt = tgt.replace(/^\//, ''); const sx = await text(tgt.startsWith('xl/') ? tgt : 'xl/' + tgt); if (!sx) continue;
-    const grid = new Map();
+    const grid = new Map();grid.formulas=new Set();grid.errors=new Set();
     for (const c of parse(sx).getElementsByTagNameNS('*', 'c')){
       const ref = c.getAttribute('r'); if (!ref) continue; const t = c.getAttribute('t'), vEl = c.getElementsByTagNameNS('*', 'v')[0]; let v = null;
       if (t === 's') v = vEl ? ss[+vEl.textContent] : null;
       else if (t === 'inlineStr'){ v = ''; for (const x of c.getElementsByTagNameNS('*', 't')) v += x.textContent; }
       else if (t === 'str') v = vEl ? vEl.textContent : null;
-      else if (t === 'b' || t === 'e') v = null;
-      else if (vEl && vEl.textContent !== '') v = parseFloat(vEl.textContent);
+      else if (t === 'b') v = vEl?.textContent==='1'?'TRUE':'FALSE';
+      else if (t === 'e') v = vEl?.textContent||'#ERROR!';
+      else if (vEl && vEl.textContent.trim() !== '') v = Number(vEl.textContent);
+      const [r, col] = xColNum(ref),key=r+':'+col;
+      if(c.getElementsByTagNameNS('*','f').length)grid.formulas.add(key);
+      if(t==='e'||t==='b')grid.errors.add(key);
       if (v === null || v === undefined || v === '' || (typeof v === 'number' && isNaN(v))) continue;
-      const [r, col] = xColNum(ref); if (!grid.has(r)) grid.set(r, {}); grid.get(r)[col] = v;
+      if (!grid.has(r)) grid.set(r, {}); grid.get(r)[col] = v;
     }
     out[sh.getAttribute('name').toLowerCase()] = grid;
   }
@@ -3514,76 +3629,147 @@ function xTable(grid, need){      // finds the header row that has every require
   }
   return null;
 }
-function xRows(tb, only){          // data rows under a header; stops after 3 blank rows in a row; `only` limits which columns count as data
+function xRows(tb, only, scanAll=false){          // data rows under a header; stops after 3 blank rows in a row; `only` limits which columns count as data
   const out = [], cs = only ? only.map(k => tb.cols[k]).filter(c => c !== undefined) : Object.values(tb.cols), last = Math.max(...tb.grid.keys()); let blank = 0;
   for (let r = tb.row + 1; r <= last; r++){
     const row = tb.grid.get(r) || {};
-    if (!cs.some(c => row[c] !== undefined)){ if (++blank > 3) break; continue; } blank = 0;
-    out.push({r, get: k => tb.cols[k] === undefined ? undefined : row[tb.cols[k]]});
+    if (!cs.some(c => row[c] !== undefined)){ if (++blank > 3 && !scanAll) break; continue; } blank = 0;
+    out.push({r, get: k => tb.cols[k] === undefined ? undefined : row[tb.cols[k]], formula:k=>!!tb.grid.formulas?.has(r+':'+tb.cols[k]), cellError:k=>!!tb.grid.errors?.has(r+':'+tb.cols[k])});
   }
   return out;
 }
-const xNum = v => typeof v === 'number' ? v : (parseFloat(String(v ?? '').replace(/[^0-9.\-]/g, '')) || 0);
+const xNum = v => strictLedgerNumber(v) ?? 0;
 const xTxt = v => v === undefined || v === null ? '' : String(v).trim();
 const p2 = n => String(n).padStart(2, '0');
 function xDateIso(v){
-  if (typeof v === 'number') return v > 20000 && v < 80000 ? new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10) : null;
-  const s = xTxt(v); let m;
-  if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s))) return `${m[1]}-${p2(m[2])}-${p2(m[3])}`;
-  if ((m = /^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/.exec(s))) return `${m[3]}-${p2(m[2])}-${p2(m[1])}`;
-  const d = new Date(s); return isNaN(d) ? null : `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+  if(typeof v==='number'){
+    if(!Number.isFinite(v)||v<1||v>2958465||Math.floor(v)===60)return null;
+    const d=new Date((Math.floor(v)-(v<60?25568:25569))*86400000);
+    return calendarISO(d.getUTCFullYear(),d.getUTCMonth()+1,d.getUTCDate());
+  }
+  const s=xTxt(v);let m;
+  if((m=/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.exec(s)))return calendarISO(m[1],m[2],m[3]);
+  if((m=/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/.exec(s)))return calendarISO(m[3],m[2],m[1]);
+  const month=n=>MONTHS.findIndex(x=>x.toLowerCase()===n.toLowerCase()||x.slice(0,3).toLowerCase()===n.toLowerCase()||n.toLowerCase()==='sept'&&x==='September')+1;
+  if((m=/^(\d{1,2})[\s-]+([A-Za-z]{3,9})[\s,-]+(\d{4})$/.exec(s)))return calendarISO(m[3],month(m[2]),m[1]);
+  if((m=/^([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})$/.exec(s)))return calendarISO(m[3],month(m[1]),m[2]);
+  return null;
 }
 function xYm(v){
-  if (typeof v === 'number') return xDateIso(v) ? xDateIso(v).slice(0, 7) : null;
-  const s = xTxt(v); let m;
-  if ((m = /^(\d{4})-(\d{1,2})$/.exec(s))) return `${m[1]}-${p2(m[2])}`;
-  const d = new Date('1 ' + s); if (!isNaN(d)) return `${d.getFullYear()}-${p2(d.getMonth() + 1)}`;
-  const iso = xDateIso(s); return iso ? iso.slice(0, 7) : null;
+  if(typeof v==='number')return xDateIso(v)?.slice(0,7)||null;
+  const s=xTxt(v);let m;
+  if((m=/^(\d{4})-(\d{1,2})$/.exec(s)))return calendarISO(m[1],m[2],1)?.slice(0,7)||null;
+  if((m=/^([A-Za-z]{3,9})[\s-]+(\d{4})$/.exec(s)))return xDateIso('1 '+m[1]+' '+m[2])?.slice(0,7)||null;
+  return xDateIso(s)?.slice(0,7)||null;
 }
 function xParse(book){
-  const out = {}, info = []; let skipped = 0;
-  const T = xTable(book['transactions'], ['date','description','category','type','payment','notes','amount']);
-  let cfIn = false;
-  if (T){ const types = {income:'Income', expense:'Expense', investment:'Investment', cashflow:'Cashflow'}, list = [];
-    xRows(T).forEach(x => { const date = xDateIso(x.get('date')), type = types[xNorm(x.get('type'))];
-      if (!date || !type || x.get('amount') === undefined){ skipped++; return; }
-      const cft = {given:'Given', received:'Received'}[xNorm(x.get('cashflow'))], who = xTxt(x.get('person'));
-      if (cft && who){ const a = Math.abs(xNum(x.get('amount'))); cfIn = true;    // a Cashflow line: Given is +, Received is -
-        list.push({date, description:'', type:'Cashflow', category:CF_NAME, amount: cft === 'Given' ? a : -a, payment:xTxt(x.get('payment')), notes:xTxt(x.get('notes')), cf:cft, name:who, amountExpression:xTxt(x.get('calculation expression'))}); return; }
-      if (type === 'Cashflow'){ skipped++; return; }   // a Cashflow line needs Given / Received and a Person
-      if (xTxt(x.get('category')) === CF_NAME) return;   // older files: the one-line total is dropped; the entries come from the old Cashflow ledger sheet
-      list.push({date, description:xTxt(x.get('description')), type, category:xTxt(x.get('category')), amount:xNum(x.get('amount')), payment:xTxt(x.get('payment')), notes:xTxt(x.get('notes')), amountExpression:xTxt(x.get('calculation expression'))}); });
-    out.transactions = list; out.cfInTx = cfIn; const nCf = list.filter(t => t.cf).length; info.push((list.length - nCf) + ' transactions' + (nCf ? ' + ' + nCf + ' cashflow entries' : '')); }
-  const C = xTable(book['cashflow'], ['date','name','type','notes','amount']);
-  if (C){ const types = {given:'Given', received:'Received'}, list = [];
-    xRows(C, ['date','name','type','notes','amount']).forEach(x => { const date = xDateIso(x.get('date')), type = types[xNorm(x.get('type'))], name = xTxt(x.get('name'));
-      if (!date || !type || !name || x.get('amount') === undefined){ skipped++; return; }
-      list.push({date, name:canonName(name, list), type, amount:xNum(x.get('amount')), notes:xTxt(x.get('notes'))}); });
-    out.lending = list; info.push(list.length + ' cashflow entries'); }
+  const out={},info=[],issues=[];let skipped=0,staleExpressions=0,duplicates=0;
+  const bad=(sheet,row,reason)=>{skipped++;if(issues.length<30)issues.push(sheet+(row?' row '+row:'')+': '+reason);};
+  const invalidField=(x,keys)=>keys.find(k=>x.cellError(k)||(x.get(k)!==undefined&&strictLedgerNumber(x.get(k))===null)||(x.formula(k)&&x.get(k)===undefined));
+  const txFields=['date','description','category','type','payment','notes','amount','cashflow','person','calculation expression'];
+  const T=xTable(book['transactions'],['date','description','category','type','payment','notes','amount']);
+  const modern=!!T && 'cashflow' in T.cols && 'person' in T.cols;
+  if(book.transactions&&!T)bad('Transactions',0,'required column headers missing or renamed');
+  if(T&&('cashflow' in T.cols)!==('person' in T.cols))bad('Transactions',T.row,'Cashflow and Person headers must both be present');
+  let cfIn=false;
+  if(T){
+    const types={income:'Income',expense:'Expense',investment:'Investment',cashflow:'Cashflow'},list=[],seen=new Set();
+    xRows(T,txFields,true).forEach(x=>{
+      if(txFields.some(k=>x.cellError(k))){bad('Transactions',x.r,'Excel error or boolean in an input cell');return;}
+      const date=xDateIso(x.get('date')),type=types[xNorm(x.get('type'))],amount=strictLedgerNumber(x.get('amount'));
+      const rawCf=xTxt(x.get('cashflow')),cft={given:'Given',received:'Received'}[xNorm(rawCf)],who=xTxt(x.get('person'));
+      const cat=xTxt(x.get('category')),expr=xTxt(x.get('calculation expression')),pay=xTxt(x.get('payment')),notes=xTxt(x.get('notes'));
+      // Old ledger exports have a single derived Cashflow total and a separate detail sheet.
+      if(!modern&&!rawCf&&!who&&cat===CF_NAME) return;
+      if(!date||!['Income','Expense','Investment','Cashflow'].includes(type)||amount===null){bad('Transactions',x.r,!date?'invalid calendar date':!['Income','Expense','Investment','Cashflow'].includes(type)?'invalid Type':'missing or invalid Amount');return;}
+      if(type==='Cashflow'){
+        if(!['Given','Received'].includes(cft)||!who||who.startsWith('__')){bad('Transactions',x.r,'Cashflow requires Given/Received and Person');return;}
+      }else if(rawCf||who||cat===CF_NAME){bad('Transactions',x.r,'Type conflicts with Cashflow/Person/Category');return;}
+      else if(modern&&!cat){bad('Transactions',x.r,'missing Category');return;}
+      const a=type==='Cashflow'?(cft==='Given'?Math.abs(amount):-Math.abs(amount)):amount;
+      const amountExpression=matchedExpression(expr,type==='Cashflow'?Math.abs(a):a);
+      if(expr&&!amountExpression)staleExpressions++;
+      const rec={date,description:type==='Cashflow'?'':xTxt(x.get('description')),type,category:type==='Cashflow'?CF_NAME:cat,amount:a,payment:pay,notes,amountExpression};
+      if(type==='Cashflow'){rec.cf=cft;rec.name=who;cfIn=true;cfFix(rec);}
+      const signature=JSON.stringify([rec.date,rec.type,rec.category,rec.amount,rec.description,rec.payment,rec.notes,rec.cf,rec.name]);
+      if(seen.has(signature))duplicates++;seen.add(signature);list.push(rec);
+    });
+    out.transactions=list;out.cfInTx=modern||cfIn;out.modernTx=modern;
+    const nCf=list.filter(t=>t.cf).length;
+    info.push((list.length-nCf)+' transactions + '+nCf+' cashflow entries');
+  }
+  // Only import a separate Cashflow detail table from legacy files. The modern sheet is a derived view.
+  const C=!out.cfInTx&&xTable(book['cashflow'],['date','name','type','notes','amount']);
+  if(C){
+    const types={given:'Given',received:'Received'},list=[],fields=['date','name','type','notes','amount'];
+    xRows(C,fields,true).forEach(x=>{
+      if(fields.some(k=>x.cellError(k))){bad('Cashflow',x.r,'Excel error or boolean in an input cell');return;}
+      const date=xDateIso(x.get('date')),type=types[xNorm(x.get('type'))],name=xTxt(x.get('name')),amount=strictLedgerNumber(x.get('amount'));
+      if(!date||!['Given','Received'].includes(type)||!name||amount===null){bad('Cashflow',x.r,'missing or invalid Date, Name, Type or Amount');return;}
+      list.push({date,name:canonName(name,list),type,amount:Math.abs(amount),notes:xTxt(x.get('notes'))});
+    });
+    out.lending=list;info.push(list.length+' legacy cashflow entries');
+  }
   const sal = book['salary'], monthKey = xNorm('Month');
   const SL = xTable(sal, [monthKey, 'basic', 'hra', 'pro tax']);
-  if (SL){ const byYm = {};
-    xRows(SL, [monthKey]).forEach(x => { const ym = xYm(x.get(monthKey)); if (!ym){ skipped++; return; }
+  if(sal&&!SL)bad('Salary',0,'required month-by-month column headers missing or renamed');
+  if (SL){ const byYm = {},inputs=SAL_X.filter(([k])=>k!=='ym'&&k[0]!=='_').map(([,h])=>xNorm(h));
+    xRows(SL, [monthKey,...inputs],true).forEach(x => {
+      if(x.get(monthKey)===undefined&&!inputs.some(k=>x.get(k)!==undefined&&!x.formula(k)))return;
+      const ym = xYm(x.get(monthKey)); if (!ym||x.cellError(monthKey)){ bad('Salary',x.r,'missing or invalid month'); return; }
+      if(byYm[ym]){bad('Salary',x.r,'duplicate salary month '+ym);return;}
+      const invalid=invalidField(x,inputs);if(invalid){bad('Salary',x.r,'invalid or uncalculated '+invalid+' cell');return;}
       const rec = {ym}; SAL_X.forEach(([k, h]) => { if (k === 'ym' || k[0] === '_') return; const v = x.get(xNorm(h)); if (v !== undefined || xNorm(h) in SL.cols) rec[k] = xNum(v); });
       ['basic','hra','conAll','medAll','spAll','advStat','incentive','internet','incentiveP','proTax','pf'].forEach(k => { if (rec[k] === undefined) rec[k] = 0; });
       byYm[ym] = rec; });
     out.salary = Object.values(byYm).sort((a, b) => a.ym.localeCompare(b.ym)); info.push(out.salary.length + ' salary months'); }
   const set = book['settings'];
   const CT = xTable(set, ['category', 'type', 'monthly budget']);
-  if (CT){ const seen = new Set(), list = [];
-    xRows(CT).forEach(x => { const name = xTxt(x.get('category')); if (!name || seen.has(name)) return; seen.add(name);
-      const kind = xNorm(x.get('type')) === 'income' ? 'Income' : 'Expense';
-      list.push({name, kind, budget: xNum(x.get('monthly budget')), monthly: kind === 'Expense' && xNorm(x.get('repeat monthly')) === 'yes', monthlyLast: '', ...(x.get('repeat day') !== undefined ? {monthlyDay:Math.min(31,Math.max(1,Math.trunc(xNum(x.get('repeat day'))||1)))} : {})}); });
-    out.categories = list; info.push(list.length + ' categories'); }
+  if(set&&!CT)bad('Settings',0,'required category table headers missing or renamed');
+  if (CT){ const seen = new Set(), list = [],fields=['category','type','monthly budget','repeat monthly','repeat day'];
+    xRows(CT,fields,true).forEach(x => {
+      const name = xTxt(x.get('category')),nk=name.toLowerCase(),rawKind=xNorm(x.get('type'));
+      if(fields.some(k=>x.cellError(k))||!name){bad('Settings / Categories',x.r,'missing Category or Excel cell error');return;}
+      if(!['income','expense'].includes(rawKind)){bad('Settings / Categories',x.r,'invalid category Type');return;}
+      if(seen.has(nk)){bad('Settings / Categories',x.r,'duplicate category');return;}seen.add(nk);
+      const budget=x.get('monthly budget')===undefined?0:strictLedgerNumber(x.get('monthly budget'));
+      if(budget===null||budget<0||invalidField(x,['monthly budget'])){bad('Settings / Categories',x.r,'invalid monthly budget');return;}
+      const repeat=xNorm(x.get('repeat monthly')),day=x.get('repeat day')===undefined?undefined:strictLedgerNumber(x.get('repeat day'));
+      if(!['','yes','no'].includes(repeat)||(repeat==='yes'&&rawKind!=='expense')){bad('Settings / Categories',x.r,'Repeat monthly must be Yes or No (Expense only)');return;}
+      if(day!==undefined&&(!Number.isInteger(day)||day<1||day>31)){bad('Settings / Categories',x.r,'Repeat day must be a whole number from 1 to 31');return;}
+      const kind=rawKind==='income'?'Income':'Expense';
+      list.push({name,kind,budget,monthly:kind==='Expense'&&repeat==='yes',monthlyLast:'',...(day!==undefined?{monthlyDay:day}:{})});
+    });
+    out.categories=list;info.push(list.length+' categories'); }
   const LG = xTable(set, ['fy', 'company', 'gross']);
-  if (LG){ out.salaryLegacy = xRows(LG).filter(x => xTxt(x.get('fy'))).map(x => ({fy:xTxt(x.get('fy')), company:xTxt(x.get('company')), gross:xNum(x.get('gross')), hra:xNum(x.get('hra')), pf:xNum(x.get('pf')), proTax:xNum(x.get('pro tax'))})); }
+  if(LG){
+    const fields=['gross','hra','pf','pro tax'],list=[];
+    xRows(LG,['fy','company',...fields],true).forEach(x=>{
+      const fy=xTxt(x.get('fy')), m=/^(\d{4})-(\d{2}|\d{4})$/.exec(fy);
+      if(!m||Number(m[2])!==(m[2].length===2?(Number(m[1])+1)%100:Number(m[1])+1)||x.cellError('fy')||x.cellError('company')){bad('Settings / Earlier years',x.r,'invalid financial year (expected YYYY-YY) or cell error');return;}
+      const invalid=invalidField(x,fields);if(invalid){bad('Settings / Earlier years',x.r,'invalid or uncalculated '+invalid+' cell');return;}
+      list.push({fy:m[1]+'-'+String(Number(m[1])+1).slice(2),company:xTxt(x.get('company')),gross:xNum(x.get('gross')),hra:xNum(x.get('hra')),pf:xNum(x.get('pf')),proTax:xNum(x.get('pro tax'))});
+    });out.salaryLegacy=list;info.push(list.length+' earlier-year salary totals');
+  }
   const RVT = xTable(set, [xNorm('Revision month'), xNorm('Rev Basic'), xNorm('Rev PF')]);
-  if (RVT){ const seen = {};
-    xRows(RVT, [xNorm('Revision month')]).forEach(x => { const ym = xYm(x.get(xNorm('Revision month'))); if (!ym) return; const rec = {ym, incentive:0}; REV_X.forEach(([k, h]) => rec[k] = xNum(x.get(xNorm(h)))); if (rec.basic > 0) seen[ym] = rec; });
-    out.salRevs = Object.values(seen).sort((a, b) => a.ym.localeCompare(b.ym)); info.push(out.salRevs.length + ' salary revision' + (out.salRevs.length === 1 ? '' : 's')); }
-  if (set){ const prof = {}; for (const row of set.values()){ const lab = xNorm(row[2]); if (['name','currency symbol','monthly income target'].includes(lab) && !(lab in prof) && row[3] !== undefined) prof[lab] = row[3]; }
-    if (Object.keys(prof).length) out.profile = {name: xTxt(prof['name']), currency: xTxt(prof['currency symbol']) || '₹', incomeTarget: xNum(prof['monthly income target'])}; }
-  return {out, info, skipped};
+  if (RVT){ const seen = {},mk=xNorm('Revision month'),fields=REV_X.map(([,h])=>xNorm(h));
+    xRows(RVT,[mk,...fields],true).forEach(x=>{
+      const ym=xYm(x.get(mk));if(!ym||x.cellError(mk)){bad('Settings / Salary revisions',x.r,'missing or invalid revision month');return;}
+      if(seen[ym]){bad('Settings / Salary revisions',x.r,'duplicate revision month '+ym);return;}
+      const invalid=invalidField(x,fields);if(invalid){bad('Settings / Salary revisions',x.r,'invalid or uncalculated '+invalid+' cell');return;}
+      const rec={ym,incentive:0};REV_X.forEach(([k,h])=>rec[k]=xNum(x.get(xNorm(h))));
+      if(!(rec.basic>0)){bad('Settings / Salary revisions',x.r,'Rev Basic must be positive');return;}seen[ym]=rec;
+    });
+    out.salRevs=Object.values(seen).sort((a,b)=>a.ym.localeCompare(b.ym));info.push(out.salRevs.length+' salary revision'+(out.salRevs.length===1?'':'s')); }
+  if(set){const prof={};
+    for(const [r,row] of set){const lab=xNorm(row[2]);if(!['name','currency symbol','monthly income target'].includes(lab)||lab in prof)continue;
+      if(set.errors?.has(r+':3')){bad('Settings / Profile',r,'Excel cell error for '+lab);continue;}
+      if(lab==='monthly income target'&&((row[3]!==undefined&&(strictLedgerNumber(row[3])===null||strictLedgerNumber(row[3])<0))||(set.formulas?.has(r+':3')&&row[3]===undefined))){bad('Settings / Profile',r,'invalid monthly income target');continue;}
+      prof[lab]=row[3]??'';
+    }
+    if(Object.keys(prof).length)out.profile={...('name' in prof?{name:xTxt(prof['name'])}:{}),...('currency symbol' in prof?{currency:xTxt(prof['currency symbol'])||'₹'}:{}),...('monthly income target' in prof?{incomeTarget:xNum(prof['monthly income target'])}:{})};
+  }
+  return {out, info, skipped, issues, staleExpressions, duplicates};
 }
 function xApply(out){
   const d = JSON.parse(JSON.stringify(S));
@@ -3773,22 +3959,34 @@ function xExtraBuild(n, stylesXml){   // called while the workbook is packed: me
 }
 
 async function restoreFile(f){
-  if (!f) return;
-  if (/\.json$/i.test(f.name)) return importJSON(f);
-  if (typeof DecompressionStream === 'undefined'){ toast('This browser cannot read Excel files. Please update it.'); return; }
-  try {
-    const buf = await f.arrayBuffer(), {out, info, skipped} = xParse(await xReadBook(buf));
-    let pack = null; try { pack = await xCaptureExtra(buf); } catch(e){ console.warn('other sheets could not be read', e); }
-    if (!info.length && !out.profile && !pack) throw new Error('nothing found');
-    const msg = `Replace your current data with this Excel file?\n\nFound: ${info.concat(pack ? [pack.sheets.length + ' other sheet' + (pack.sheets.length === 1 ? '' : 's') + ' (' + pack.sheets.map(x => x.name).join(', ') + ') kept as they are'] : []).join(' · ')}` + (skipped ? `\n${skipped} row(s) with a missing or invalid date, type or amount will be skipped.` : '') + `\n\nAnything not in the file stays as it is. This cannot be undone.`;
-    if (!confirm(msg)) return;
-    const oldCats = S.categories || [];
-    S = migrate(xApply(out)); ui.salFy = null;
-    S.categories.forEach(c => { const o = oldCats.find(x => x.name === c.name); if (c.monthly && o){ if(o.monthlyLast) c.monthlyLast = o.monthlyLast; if (!out.categories?.find(x=>x.name===c.name && x.monthlyDay!==undefined)) c.monthlyDay = o.monthlyDay || 1; } });   // Excel does not carry "last month added"
-    recurSweep();
-    let note = ''; if (pack){ const dr = xTrimPack(pack); xKeepExtra(pack); note = ' · ' + pack.sheets.length + ' other sheet' + (pack.sheets.length === 1 ? '' : 's') + ' kept' + (dr ? ' (large pictures skipped)' : ''); }
-    save(); render(); toast('Imported from Excel' + note);
-  } catch(e){ console.error(e); toast('That file is not a valid export'); }
+  if(!f)return;
+  if(/\.json$/i.test(f.name))return importJSON(f);
+  if(typeof DecompressionStream==='undefined')return toast('This browser cannot read Excel files. Please update it.');
+  const authStamp=authGet()?.ts||0;
+  try{
+    const buf=await f.arrayBuffer(),{out,info,skipped,issues,staleExpressions,duplicates}=xParse(await xReadBook(buf));
+    if(skipped){
+      sheet('Excel validation failed', '<p class="note neg">'+skipped+' validation issue(s). Nothing was imported or overwritten. Correct the listed rows in Excel, recalculate formulas, save and import again.</p><ul style="max-height:50vh;overflow:auto;padding-left:20px">'+issues.map(i=>'<li style="margin:6px 0">'+esc(i)+'</li>').join('')+'</ul>'+(skipped>issues.length?'<p class="note">More issues exist; fix these first and validate again.</p>':''),B('Close','light','closeSheet()'));
+      return;
+    }
+    let pack=null,packWarning='';try{pack=await xCaptureExtra(buf);}catch(e){console.warn('other sheets could not be read',e);packWarning='\nWarning: extra worksheets could not be verified.';}
+    if(!info.length&&!out.profile&&!pack)throw Error('nothing found');
+    const apply=()=>{
+      if((authGet()?.ts||0)!==authStamp)return toast('Import cancelled because the account changed');
+      const next=migrate(xApply(out)),oldCats=S.categories||[];
+      next.categories.forEach(c=>{const old=oldCats.find(x=>x.name===c.name);if(c.monthly&&old){if(old.monthlyLast)c.monthlyLast=old.monthlyLast;if(!out.categories?.find(x=>x.name===c.name&&x.monthlyDay!==undefined))c.monthlyDay=old.monthlyDay||1;}});
+      const msg='Replace your current data with this Excel file?\n\nFound: '+info.concat(pack?[pack.sheets.length+' additional sheet(s)']:[]).join(' · ')+packWarning+
+        '\nValidation passed: all recognized input rows checked.'+
+        (staleExpressions?'\n'+staleExpressions+' outdated calculation expression(s) will be cleared; the Amount cells are authoritative.':'')+
+        (duplicates?'\nWarning: '+duplicates+' identical transactions found; duplicates will be kept.':'')+
+        '\n\n'+importBalancePreview(next)+'\n\nSalary and recurring entries may update automatically after import. Anything not present in this file stays unchanged. A local pre-import backup will be saved first. It replaces the previous recovery checkpoint only if the import succeeds.';
+      if(!confirm(msg))return;
+      let note='';
+      if(!commitProtectedImport(next,()=>{recurSweep();if(pack){const dr=xTrimPack(pack);xKeepExtra(pack);note=' · '+pack.sheets.length+' extra sheet(s) kept'+(dr?' (large pictures skipped)':'');}}))return;
+      ui.salFy=null;ui.sel={};render();toast('Imported from Excel · recovery backup saved'+note);
+    };
+    return withLedgerWrite(apply);
+  }catch(e){console.error(e);toast('That file is not a valid export');}
 }
 
 /* ---------- Inbox: captured notifications waiting for your approval ---------- */
@@ -3882,7 +4080,7 @@ function addPending(o){
   return true;
 }
 function pingInbox(n){
-  save();
+  if(!save())return;
   if (ui.tab === 'inbox' && !(document.activeElement && document.activeElement.closest && document.activeElement.closest('.pcard'))) render();
   else $('tabs').innerHTML = tabsHtml();
   toast(n + ' new in Inbox');
@@ -3894,7 +4092,7 @@ function pSet(id, k, v){
   p[k] = v;
   if (k === 'type') p.category = '';
   if (k === 'category' && v === CF_CAT) cfDefaults(p);
-  save();
+  if(!save())return;
   if (k === 'type' || (k === 'category' && (v === CF_CAT || wasCf))) render();
 }
 /* An Inbox item whose category is "Cashflow" becomes a Given / Received Cashflow line in Transactions
@@ -3939,7 +4137,7 @@ function dstForm(ids){
   const items = S.pending.filter(p => ids.includes(p.id)); if (!items.length) return;
   if (items.every(x => x.type === 'Investment')){
     let ok = 0, bad = 0, err = ''; items.forEach(p => { const e = pCommit(p); if (e){ bad++; err = e; } else ok++; });
-    save(); render();
+    if(!save())return; render();
     return toast(items.length === 1 ? (err || 'Added to transactions') : ok + ' approved' + (bad ? ', ' + bad + ' still need a category or details' : ''));
   }
   const one = items.length === 1, p = items[0], allCf = items.every(x => x.category === CF_CAT && x.type !== 'Investment');
@@ -3970,7 +4168,7 @@ function saveApprove(){
   }
   let ok = 0, bad = 0, err = '';
   items.forEach(p => { const e = pCommit(p); if (e){ bad++; err = e; } else ok++; });
-  save();
+  if(!save())return;
   if (one && bad) return toast(err);
   ui.dstIds = []; closeSheet(); render();
   toast(one ? 'Added to transactions' : ok + ' approved to Transactions' + (bad ? ', ' + bad + ' left in the Inbox (they need a category, a person or a valid amount)' : ''));
@@ -3979,7 +4177,7 @@ function stForget(list){      // a rejected bank-statement row is forgotten, so 
   const keys = new Set(); list.forEach(p => { if (p.sref) keys.add(p.sref); (p.group || []).forEach(g => { if (g.sref) keys.add(g.sref); }); });
   if (keys.size) S.stSeen = (S.stSeen || []).filter(k => !keys.has(k));
 }
-function pReject(id){ stForget(S.pending.filter(x => x.id === id)); S.pending = S.pending.filter(x => x.id !== id); if (ui.sel) delete ui.sel[id]; save(); render(); toast('Removed'); }
+function pReject(id){ stForget(S.pending.filter(x => x.id === id)); S.pending = S.pending.filter(x => x.id !== id); if (ui.sel) delete ui.sel[id]; if(!save())return; render(); toast('Removed'); }
 
 /* ---------- select, group, bulk actions ---------- */
 function gSelected(){ ui.sel = ui.sel || {}; return S.pending.filter(p => ui.sel[p.id]); }
@@ -4026,7 +4224,7 @@ function gRejectSel(){
   const s = gSelected(); if (!s.length) return;
   if (!confirm('Remove ' + s.length + ' selected item(s) from the Inbox?')) return;
   const ids = s.map(p => p.id); stForget(s); S.pending = S.pending.filter(p => !ids.includes(p.id)); ui.sel = {};
-  save(); render(); toast(ids.length + ' removed');
+  if(!save())return; render(); toast(ids.length + ' removed');
 }
 function gForm(){
   const s = gSelected();
@@ -4057,12 +4255,12 @@ function gDo(){
   const g = {id:'p' + Date.now().toString(36) + Math.random().toString(36).slice(2,6), date:$('g_date').value || today(), amount:sum, merchant:val('g_label') || cat,
     type:items[0].type, payment:$('g_pay').value, category:cat, notes:val('g_notes').slice(0, 600), raw:'', app:'Grouped', src:'group', rcvd:Date.now(), group:items.map(p => ({...p}))};
   S.pending = S.pending.filter(p => !ids.includes(p.id)); S.pending.push(g);
-  ui.sel = {}; ui.gIds = []; closeSheet(); save(); render(); toast('Grouped ' + items.length + ' into one');
+  if(!save())return; ui.sel={};ui.gIds=[];closeSheet();render(); toast('Grouped ' + items.length + ' into one');
 }
 function gUngroup(id){
   const g = S.pending.find(x => x.id === id); if (!g || !g.group) return;
   S.pending = S.pending.filter(x => x.id !== id).concat(g.group); if (ui.sel) delete ui.sel[id];
-  save(); render(); toast('Ungrouped');
+  if(!save())return; render(); toast('Ungrouped');
 }
 
 /* ---------- Bank statement (Excel / CSV / pasted rows) -> Inbox ---------- */
@@ -4186,7 +4384,7 @@ function stImport(rows){
     added++;
   });
   if (S.stSeen.length > 8000) S.stSeen = S.stSeen.slice(-8000);
-  save(); render();
+  if(!save())return; render();
   toast(added ? added + ' added to Inbox for approval' + (dups ? ', ' + dups + ' already imported' : '') : 'Nothing new: all ' + dups + ' rows were already imported');
 }
 /* ---------- PDF bank statements: pdf.js (embedded in this file, so it also works offline) reads the PDF and returns the same rows an Excel / CSV statement gives ---------- */
@@ -4380,6 +4578,7 @@ if (NI()){
   setInterval(() => { if (!document.hidden) drainNative(); }, 8000);
 }
 
+installWriteGuards();
 const bucket = () => innerWidth >= 1100 ? 2 : innerWidth >= 520 ? 1 : 0; let lastBucket = bucket();
 addEventListener('resize', () => { const b = bucket(); if (b !== lastBucket) { lastBucket = b; if (ui.tab==='home') render(); } });
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(()=>{});
