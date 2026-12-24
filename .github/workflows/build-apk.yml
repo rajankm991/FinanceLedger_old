@@ -2,8 +2,8 @@ name: Build Android APK (for your own phone)
 
 # Quick test build, signed with the shared debug key so a new APK installs over the previous one and keeps your data.
 # Two files are made:
-#   FinanceLedger.apk       "Lite": no notification listener. Installs from a download without Google's block.
-#   FinanceLedger-Full.apk  "Full": includes automatic payment capture. Google Play Protect blocks this one when it is
+#   FinanceLedger.apk       "Lite": no notification listener. Does not request notification-listener access. Android may still warn about sideloading.
+#   FinanceLedger-Full.apk  "Full": includes automatic payment capture. Google Play Protect may block this one when it is
 #                           opened from a browser or file manager, so install it with a USB cable (adb) or via Google Play.
 # This is NOT the Play Store build - see release-play.yml for that.
 on:
@@ -61,9 +61,18 @@ jobs:
         run: node scripts/apply-notif.js
 
       - name: Use the same signing key every time (so a new APK installs over the old one and keeps your data)
+        env:
+          PRIVATE_DEBUG_KEYSTORE_BASE64: ${{ secrets.PRIVATE_DEBUG_KEYSTORE_BASE64 }}
         run: |
           mkdir -p ~/.android
-          cp resources/debug.keystore ~/.android/debug.keystore
+          if [ -n "$PRIVATE_DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$PRIVATE_DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+          else
+            cp resources/debug.keystore ~/.android/debug.keystore
+            echo "::notice::Using the shared test-only debug signing key. Do not distribute debug APKs as production releases."
+          fi
+          chmod 600 ~/.android/debug.keystore
+          keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey >/dev/null
 
       - name: Number the version after the build count
         env:
@@ -73,6 +82,9 @@ jobs:
 
       - name: Stamp the build id (same id as the web app)
         run: node scripts/stamp-build.js www
+
+      - name: Validate source and packaged assets
+        run: node scripts/verify-project.js
 
       - name: Copy the web app into Android
         run: npx cap sync android
@@ -86,13 +98,15 @@ jobs:
       - name: Check what the APK asks for (Lite must not contain the notification listener)
         run: |
           cp android/app/build/outputs/apk/debug/app-debug.apk "${{ matrix.file }}"
-          AAPT=$(ls /usr/local/lib/android/sdk/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          AAPT=$(find "$SDK_ROOT/build-tools" -type f -name aapt2 2>/dev/null | sort -V | tail -1 || true)
           if [ -n "$AAPT" ]; then
-            "$AAPT" dump permissions "${{ matrix.file }}" || true
-            if "$AAPT" dump xmltree --file AndroidManifest.xml "${{ matrix.file }}" | grep -q BIND_NOTIFICATION_LISTENER_SERVICE; then
+            "$AAPT" dump permissions "${{ matrix.file }}"
+            MANIFEST=$("$AAPT" dump xmltree --file AndroidManifest.xml "${{ matrix.file }}")
+            if grep -q BIND_NOTIFICATION_LISTENER_SERVICE <<< "$MANIFEST"; then
               if [ "${{ matrix.variant }}" = "lite" ]; then echo "::error::The Lite APK still contains the notification listener"; exit 1; fi
             elif [ "${{ matrix.variant }}" = "full" ]; then echo "::error::The Full APK is missing the notification listener"; exit 1; fi
-          else echo "aapt2 not found, skipping the check"; fi
+          else echo "::error::aapt2 not found; cannot validate Lite/Full manifest"; exit 1; fi
 
       - name: Keep the APK as a download on the Actions run
         uses: actions/upload-artifact@v4
@@ -119,7 +133,7 @@ jobs:
             **Which file do I install?**
 
             * `FinanceLedger.apk` (Lite): install this one from your phone. Everything works; the Inbox is filled by pasting a payment message.
-            * `FinanceLedger-Full.apk` (Full): adds automatic capture of payment notifications. Google Play Protect blocks it with "App blocked to protect your device" when it is opened from a browser or file manager. Install it from a computer with `adb install FinanceLedger-Full.apk`, or through Google Play.
+            * `FinanceLedger-Full.apk` (Full): adds automatic capture of payment notifications. Google Play Protect may block it with "App blocked to protect your device" when it is opened from a browser or file manager. Install it from a computer with `adb install FinanceLedger-Full.apk`, or through Google Play.
 
-            Both are signed with the same key and install over each other without losing your data.
+            Both use the configured debug signing key. They can update each other if the installed package ID and signing key match; export JSON first.
           files: dist/*.apk

@@ -36,6 +36,9 @@ jobs:
       - name: Stamp the build id
         run: node scripts/stamp-build.js www
 
+      - name: Validate web project
+        run: node scripts/verify-project.js
+
       - name: Assemble site
         run: |
           set -e

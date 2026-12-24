@@ -28,18 +28,20 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
-    env:
-      KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      PLAY_SA: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
     steps:
       - name: Check the signing secrets exist
+        id: signing-config
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          PLAY_SA: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
         run: |
           for v in KEYSTORE_B64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
             if [ -z "${!v}" ]; then echo "::error::Secret for $v is missing. See PLAY-STORE-GUIDE.md, step 3."; exit 1; fi
           done
+          if [ -n "$PLAY_SA" ]; then echo "has_play=true" >> "$GITHUB_OUTPUT"; else echo "has_play=false" >> "$GITHUB_OUTPUT"; fi
 
       - uses: actions/checkout@v4
         with:
@@ -80,11 +82,16 @@ jobs:
       - name: Stamp the build id (same id as the web app)
         run: node scripts/stamp-build.js www
 
+      - name: Validate source and packaged assets
+        run: node scripts/verify-project.js
+
       - name: Copy the web app into Android
         run: npx cap sync android
 
       - name: Show the SDK levels (must be 36)
-        run: grep -n "SdkVersion" android/variables.gradle
+        run: |
+          grep -n "SdkVersion" android/variables.gradle
+          grep -Eq 'targetSdkVersion[[:space:]]*=[[:space:]]*(36|3[7-9]|[4-9][0-9])([[:space:]]|$)' android/variables.gradle
 
       - name: Build the app bundle
         run: |
@@ -93,8 +100,15 @@ jobs:
           ./gradlew bundleRelease
 
       - name: Sign the bundle with your upload key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/upload.jks"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
           cp android/app/build/outputs/bundle/release/app-release.aab FinanceLedger.aab
           jarsigner -keystore "$RUNNER_TEMP/upload.jks" -storepass "$KEYSTORE_PASSWORD" -keypass "$KEY_PASSWORD" \
             -sigalg SHA256withRSA -digestalg SHA-256 FinanceLedger.aab "$KEY_ALIAS"
@@ -112,7 +126,7 @@ jobs:
         run: echo "id=$(node -p "require('./capacitor.config.json').appId")" >> "$GITHUB_OUTPUT"
 
       - name: Upload to Google Play
-        if: ${{ env.PLAY_SA != '' }}
+        if: ${{ steps.signing-config.outputs.has_play == 'true' }}
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
@@ -122,5 +136,5 @@ jobs:
           status: ${{ inputs.status || 'draft' }}
 
       - name: Note when nothing was uploaded
-        if: ${{ env.PLAY_SA == '' }}
+        if: ${{ steps.signing-config.outputs.has_play == 'false' }}
         run: echo "::notice::No PLAY_SERVICE_ACCOUNT_JSON secret, so the bundle was built but not uploaded. Download FinanceLedger-AAB from this run and upload it by hand (first release)."
