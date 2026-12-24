@@ -14,7 +14,7 @@ How it works: you build and sign the app on GitHub (`Release to Google Play` wor
 | **Finance apps** | Any app with financial features must complete Google's **Financial features declaration**. Google's policy also says developers of *financial products and services* must register as an **Organization**. A personal ledger that does not lend, hold or move money should not count, but check the declaration form in your account: if it insists on an Organization account, that is a Google decision and I cannot change it. |
 | **Notification access** | Google allows it but requires clear consent first and a privacy policy. The app now shows a consent screen before it opens Android's notification-access page, and the privacy policy page is in `docs/`. |
 | **Your existing phone app** | The APK you installed from GitHub Releases is signed with a different key from the Play version. Android will not install one over the other if the app id is the same. See section 10. |
-| **App id** | `com.financeledger.app` (in `capacitor.config.json`). Package names are unique across all of Google Play and **can never be changed after the first upload**. If you want your own, change it now (section 1). |
+| **App id** | `com.rkm.financeledger.app` (in `capacitor.config.json`). Package names are unique across all of Google Play and **can never be changed after the first upload**. If you want your own, change it now (section 1). |
 
 ---------------------------------------------------------------------------------------------------
 
@@ -85,13 +85,7 @@ Copy text and graphics from the `store-listing/` folder (`LISTING.md` plus the P
 | News / government / health / COVID | No |
 | Advertising ID | The app does not use it |
 
-**Data safety** (my reading of Google's rules: data that stays on the device is not "collected"):
-
-| Question | Suggested answer |
-|---|---|
-| Does your app collect or share any required user data types? | **No** |
-| Is data encrypted in transit / can users request deletion? | not applicable when nothing is collected |
-Three things to be careful about. (c) Optional Google Drive sync uploads the ledger, including Inbox alert text, to the user's own Drive. Read Google's Data safety definitions and decide whether your "No data collected" answer still fits; the privacy policy already describes the sync. (a) The app loads fonts from Google Fonts, which sends the phone's IP address to Google. If you want the cleanest "No data" answer, ask me to bundle the fonts inside the app. (b) You are the one who signs these forms, so read Google's definitions and check the answers still fit if you add features later.
+**Data safety:** Do not submit a blanket "No data collected" answer without reviewing the current Play Console definitions. Optional Google sign-in and Drive sync, Google Fonts requests, exports and notification access must be evaluated against the actual release. Complete the form yourself using the verified app behavior below, the privacy policy and the current Google Play guidance.
 
 **Facts to answer the Data safety form from** (check them against the current form):
 
@@ -136,11 +130,11 @@ You can also push a tag such as `v1.1.0` to start the same workflow.
 The debug workflow (`Build Android APK`) still runs on every commit and gives you a quick installable APK for your own phone. Only `Release to Google Play` builds the Play version.
 
 ## 10. Moving from your current sideloaded app to the Play version
-Your data lives inside each app. Move it with the Excel export:
-* **If you chose a new app id (section 1):** install the Play version next to the old app. In the old app: Settings -> Export to Excel. In the new one: Settings -> Import. Then delete the old app.
-* **If you kept `com.financeledger.app`:** Android will refuse to install over a differently-signed copy. Export to Excel first, **uninstall** the old app, install from Play, then import.
-Inbox items that are still waiting are not in the Excel file, so approve or reject them before you export.
-Bonus: the Play version does not get the "risky app" warning that Play Protect can show for a sideloaded app that reads notifications.
+Your data lives inside each app. Move it with a verified full JSON export (Settings → Export & Import):
+* **If you chose a new app id (section 1):** install the Play version next to the old app. In the old app: Settings → Export JSON. In the new one: Settings → Import JSON. Then delete the old app.
+* **If you kept `com.rkm.financeledger.app`:** Android will refuse to install over a differently-signed copy. Export JSON first, verify the backup, **uninstall** the old app, install from Play, then import that JSON.
+Inbox items and daily card details are not fully covered by Excel. A full JSON backup preserves them.
+A Play-installed release avoids the sideload-specific installation path, but approval and security checks remain subject to Google Play.
 
 ## 11. Troubleshooting
 
@@ -191,3 +185,11 @@ I ran the new Inbox, consent screen and tab bar in a browser with simulated Andr
 - Configure GitHub Pages and signing/service account secrets as required; never commit private release credentials. Review Actions logs and download APK/AAB artifacts.
 - Back up data and test Full APK notification capture, Android and Chrome biometric verification, PIN fallback, five-minute modification session, Excel export, Drive sync and offline PWA.
 - Complete Play Console listing, declarations, required testing and production approval manually as applicable. A successful workflow does not prove runtime behavior or publication.
+
+### Current release audit notes (24 December 2026)
+
+- Keep `com.rkm.financeledger.app` if it is the ID already registered or installed. No package-name or signing-key change is made by this audit.
+- The release workflow checks the target SDK declaration and scopes signing secrets to the steps that need them. Actual Play acceptance, SDK/Gradle compilation and upload still need verification in GitHub Actions and Play Console. It defaults to draft/internal for a manual run. The shared debug APK key is for private testing, not a Play upload key.
+- Use JSON exports for device migration. The new Android manifest explicitly opts out of automatic private-storage backup/transfer; do not rely on Android to restore the ledger. The app's pre-import checkpoint is local and cannot recover an uninstalled app.
+- For the first Full run, confirm notification permission and consent, an actual payment alert reaching Inbox, logout/clear stopping capture, PIN/biometric fallback, and Excel/JSON export and import. Test Drive sync with your own test account.
+- Current OAuth credentials remain in the source for compatibility; client-side embedding is not confidential. Review Google Cloud restrictions and plan secure native authorization before production. See README section 8.

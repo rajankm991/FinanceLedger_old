@@ -7,9 +7,10 @@
     "node": ">=22"
   },
   "scripts": {
-    "apk": "npm run assets && cap add android && node scripts/apply-icons.js && node scripts/apply-notif.js && cap sync android && cd android && ./gradlew assembleDebug",
-    "aab": "npm run assets && cap add android && node scripts/apply-icons.js && node scripts/apply-notif.js && cap sync android && cd android && ./gradlew bundleRelease",
-    "assets": "python3 scripts/generate-assets.py"
+    "apk": "npm run assets && node scripts/prepare-android.js debug && node scripts/run-gradle.js assembleDebug",
+    "aab": "npm run assets && node scripts/prepare-android.js release && node scripts/run-gradle.js bundleRelease",
+    "assets": "python3 scripts/generate-assets.py",
+    "verify": "node scripts/verify-project.js"
   },
   "dependencies": {
     "@capacitor/android": "^8.0.0",

@@ -20,8 +20,19 @@ public class NotifInboxPlugin extends Plugin {
         JSObject r = new JSObject();
         r.put("enabled", on);
         r.put("connected", on && NotifListener.connected);
+        r.put("captureEnabled", NotifStore.captureEnabled(getContext()));
         for (String key : new String[]{"seen", "captured", "filtered", "errors"}) r.put(key, NotifStore.counter(getContext(), key));
         call.resolve(r);
+    }
+
+    @PluginMethod
+    public void resumeCapture(PluginCall call) {
+        if (NotifStore.resumeCapture(getContext())) call.resolve(); else call.reject("Cannot enable capture");
+    }
+
+    @PluginMethod
+    public void pauseAndClear(PluginCall call) {
+        if (NotifStore.pauseAndClear(getContext())) call.resolve(); else call.reject("Cannot clear capture queue");
     }
 
     @PluginMethod
@@ -34,8 +45,8 @@ public class NotifInboxPlugin extends Plugin {
     @PluginMethod
     public void openSettings(PluginCall call) {
         Intent i = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        getContext().startActivity(i);
-        call.resolve();
+        try { getContext().startActivity(i); call.resolve(); }
+        catch (Exception e) { call.reject("Notification settings unavailable"); }
     }
 
     /** Returns the queued alerts without removing them; the web side calls ack() after it has saved them. */
@@ -55,7 +66,7 @@ public class NotifInboxPlugin extends Plugin {
         JSArray ids = call.getArray("ids");
         if (ids != null) { try { NotifStore.ackIds(getContext(), ids); call.resolve(); } catch (Exception e) { call.reject("Queue acknowledgement failed"); } return; }
         Integer n = call.getInt("count", 0);
-        NotifStore.ack(getContext(), n == null ? 0 : n);
-        call.resolve();
+        try { NotifStore.ack(getContext(), n == null ? 0 : n); call.resolve(); }
+        catch (Exception e) { call.reject("Queue acknowledgement failed"); }
     }
 }

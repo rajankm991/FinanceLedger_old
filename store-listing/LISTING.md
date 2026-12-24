@@ -18,13 +18,13 @@ WHAT YOU CAN DO
 - Cashflow: keep track of money you gave to or received from friends and family, with a running balance per person.
 - Salary: month-by-month pay structure with automatic carry-forward.
 - Budgets and categories: set monthly budgets and see how you are doing.
-- Excel backup: export everything to an Excel file and import it back whenever you like.
+- Excel: export editable ledger tables and reimport after validation. Full JSON export/restore includes the Inbox and other app records; a local recovery snapshot protects imports.
 
 INBOX FOR PAYMENT ALERTS (OPTIONAL)
-Turn on notification access and Finance Ledger reads payment alerts from apps such as Google Pay, PhonePe, Paytm, CRED, BHIM, ICICI iMobile, HDFC Bank, Axis Mobile, Kotak, YONO SBI, BHIM SBI Pay, slice and your SMS app. It picks out the date, amount and merchant and puts each one in your Inbox with a notes box. Nothing is added to your records until you approve it, and you can reject anything. Only alerts that contain an amount and a payment word are kept; every other notification is ignored and never saved. All of this happens on your phone. It only leaves the phone if you turn on Google Drive sync, which saves your ledger (including the Inbox) in your own Google Drive.
+Turn on notification access and Finance Ledger reads payment alerts from apps such as Google Pay, PhonePe, Paytm, CRED, BHIM, ICICI iMobile, HDFC Bank, Axis Mobile, Kotak, YONO SBI, BHIM SBI Pay, slice and your SMS app. It picks out the date, amount and merchant and puts each one in your Inbox with a notes box. Nothing is added to your records until you approve it, and you can reject anything. Only alerts that contain an amount and a payment word are kept; other notifications are filtered out. All of this happens on your phone. It only leaves the phone if you turn on Google Drive sync, which saves your ledger (including the Inbox) in your own Google Drive.
 
 PRIVATE BY DESIGN
-- No account needed, no developer server, no ads, no tracking.
+- Guest access available, no developer server, no ads, no tracking.
 - Your data is stored on your device. Optional Google Drive sync saves a copy in your own Drive.
 - Notification access is optional and can be switched off at any time in Android settings.
 

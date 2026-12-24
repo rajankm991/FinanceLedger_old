@@ -77,9 +77,10 @@ public class NotifListener extends NotificationListenerService {
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         try {
-            if (sbn == null) return;
+            if (sbn == null || !NotifStore.captureEnabled(this)) return;
 
             String packageName = sbn.getPackageName();
+            if (packageName == null) return;
             String app = WATCHED.get(packageName);
             if (app == null && packageName.equals(android.provider.Telephony.Sms.getDefaultSmsPackage(this))) app = "SMS";
             if (app == null) return;
@@ -176,8 +177,8 @@ public class NotifListener extends NotificationListenerService {
             o.put("package", packageName);
             o.put("ts", sbn.getPostTime());
 
-            NotifStore.add(getApplicationContext(), o);
-            NotifStore.bump(this, "captured");
+            if (NotifStore.add(getApplicationContext(), o)) NotifStore.bump(this, "captured");
+            else if (NotifStore.captureEnabled(this)) NotifStore.bump(this, "errors");
 
         } catch (Exception ignored) {
             NotifStore.bump(this, "errors");

@@ -1,15 +1,10 @@
-// OPTIONAL. Lets you keep the Google sign-in IDs out of the GitHub repo.
-//
-// Put the three values in GitHub -> Settings -> Secrets and variables -> Actions, with these names:
-//   GOOGLE_WEB_CLIENT_ID        (OAuth client of type "Web application", used by the website)
-//   GOOGLE_DEVICE_CLIENT_ID     (OAuth client of type "TVs and Limited Input devices", used by the Android app)
-//   GOOGLE_DEVICE_CLIENT_SECRET (the secret of that same client)
-// The workflows run this script on their own copy of the app before building. It replaces the values of the
-// `const GOOGLE = {...}` line in www/index.html with the secrets and changes nothing in your repository.
-//
-// If none of the three secrets is set, the script does nothing and the values written in index.html are used,
-// so the app keeps working exactly as before. To rotate the client: create a new OAuth client in Google Cloud,
-// store the new values as secrets, and then empty the three values in index.html.
+// OPTIONAL build-time configuration helper (not automatically run by the workflows).
+// Google web OAuth client IDs are public identifiers, not passwords. This helper can
+// insert the configured values into www/index.html, but anyone with a deployed web
+// page or APK can inspect values embedded in it. GitHub Secrets only protect values
+// BEFORE the build; never treat injecting an OAuth client secret as secure storage.
+// Configure values in the shell only if you understand their exposure. A production
+// Android OAuth redesign should use a supported native flow and secure token storage.
 const fs = require('fs');
 const file = 'www/index.html';
 const wanted = {

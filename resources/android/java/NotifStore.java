@@ -11,6 +11,18 @@ public class NotifStore {
     private static final String PREFS = "notif_inbox";
     private static final String KEY = "queue";
     private static final int MAX = 200;
+    private static final String CAPTURE = "capture_enabled";
+
+    /** New capture requires consent in the signed-in app; logout pauses and clears the private queue. */
+    public static synchronized boolean captureEnabled(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(CAPTURE, false);
+    }
+    public static synchronized boolean resumeCapture(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(CAPTURE, true).commit();
+    }
+    public static synchronized boolean pauseAndClear(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().putBoolean(CAPTURE, false).commit();
+    }
 
     public static synchronized void bump(Context ctx, String key) {
         SharedPreferences p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -19,7 +31,8 @@ public class NotifStore {
     public static synchronized int counter(Context ctx, String key) {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(key, 0);
     }
-    public static synchronized void add(Context ctx, JSONObject item) {
+    public static synchronized boolean add(Context ctx, JSONObject item) {
+        if (!captureEnabled(ctx)) return false;
         SharedPreferences p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         try {
             JSONArray arr = new JSONArray(p.getString(KEY, "[]"));
@@ -27,10 +40,10 @@ public class NotifStore {
             arr.put(item);
             JSONArray keep = new JSONArray();
             for (int i = Math.max(0, arr.length() - MAX); i < arr.length(); i++) keep.put(arr.get(i));
-            p.edit().putString(KEY, keep.toString()).apply();
+            return p.edit().putString(KEY, keep.toString()).commit();
         } catch (JSONException e) {
-            // corrupt queue: start again with just this item
-            p.edit().putString(KEY, new JSONArray().put(item).toString()).apply();
+            // Preserve the damaged queue instead of silently deleting outstanding alerts.
+            return false;
         }
     }
 
@@ -65,9 +78,9 @@ public class NotifStore {
             JSONArray arr = new JSONArray(p.getString(KEY, "[]"));
             JSONArray rest = new JSONArray();
             for (int i = count; i < arr.length(); i++) rest.put(arr.get(i));
-            p.edit().putString(KEY, rest.toString()).apply();
+            if(!p.edit().putString(KEY, rest.toString()).commit()) throw new IllegalStateException("Queue save failed");
         } catch (JSONException e) {
-            p.edit().putString(KEY, "[]").apply();
+            throw new IllegalStateException("Queue unreadable", e);
         }
     }
 }

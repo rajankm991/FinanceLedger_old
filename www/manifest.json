@@ -1,13 +1,13 @@
 {
   "name": "Finance Ledger",
   "short_name": "Finance",
-  "description": "Personal finance ledger: transactions, cashflow, salary and budgets, with Excel export and import.",
+  "description": "Personal finance ledger with transactions, cashflow, salary, budgets, validated Excel import and JSON recovery backups.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#F6F8FC",
-  "theme_color": "#000048",
+  "theme_color": "#f0eff7",
   "icons": [
     {
       "src": "icon-192.png",

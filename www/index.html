@@ -20,7 +20,7 @@
 })();
 </script>
 <meta name="theme-color" content="#f0eff7">
-<meta name="build" content="qa-fixed-2026-12-24">
+<meta name="build" content="local-c7221cc713ad">
 <title>Finance Ledger</title>
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" href="icon-192.png">
@@ -2121,7 +2121,7 @@ function gateHide(){ const g = $('gate'); if (g) g.remove(); document.body.class
 function logoutAsk(){
   const g = !!(syncCfg().on || (authGet() || {}).mode === 'google');
   sheet('Log out?', `<p class="note" style="margin-top:0;color:var(--ink-text);font-size:13px">Logging out <b>clears all data from this device</b> and returns to the sign-in screen.${g ? ' Your ledger stays safe in your Google Drive; sign in again to restore it.' : ' As a guest, this data cannot be recovered unless you exported a copy first.'}</p>
-    <p class="note" style="font-size:13px">Logging out also resets App Lock, your saved PIN and fingerprint settings. Not logging out keeps your data on this device.</p>`,
+    <p class="note" style="font-size:13px">Logging out also resets App Lock, your saved PIN and fingerprint settings, and pauses and clears automatic notification capture. Back up to JSON first.</p>`,
     B('Cancel','light','closeSheet()') + B('Log out &amp; clear data','danger','logoutDo()'));
 }
 async function logoutDo(){
@@ -2132,8 +2132,10 @@ async function logoutDo(){
   S=seedState();if(!save(false))return;purgeLedgerBackups();ui.salFy=null;
   clearTimeout(syncTimer); syncSet({on:false,rt:'',linked:0,base:0,dirty:false,err:'',email:'',gname:''});devTok=null;clearDriveSession();
   try{localStorage.removeItem(AUTH_KEY);}catch(_){}authMem=null;
+  const captureCleared=await pauseNativeCapture();
   lockSave(null);writeUnlockClear();padClose();lk.hiddenAt=0;
   closeSheet(); ui.tab = 'home'; render(); gateShow();
+  if(!captureCleared)toast('Notification queue could not be cleared. Turn off Finance Ledger notification access in Android Settings.');
 }
 /* right after signing in (Google or guest): ask for the profile details once; Google's name is filled in already */
 function profileAsk(){
@@ -2285,8 +2287,8 @@ function vAbout(){
     ${isNative() ? '' : `<p style="margin:0"><button class="loadbtn light" onclick="reloadLatest()">↻ Load the newest version</button></p>`}</div>`;
 }
 async function reloadLatest(){
-  try { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r => r.unregister())); } catch(e){}
-  try { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); } catch(e){}
+  try { const regs = await navigator.serviceWorker.getRegistrations(); const scope=new URL('./',location.href).href;await Promise.all(regs.filter(r=>r.scope===scope).map(r => r.unregister())); } catch(e){}
+  try { const ks = await caches.keys(); await Promise.all(ks.filter(k=>k.startsWith('finance-ledger-')).map(k => caches.delete(k))); } catch(e){}
   location.reload();
 }
 
@@ -2528,14 +2530,16 @@ async function download(name, text, type){
       CAP_PLUGINS = CAP_PLUGINS || {fs: cap.registerPlugin('Filesystem'), share: cap.registerPlugin('Share')};
       const w = await CAP_PLUGINS.fs.writeFile({path: name, data: btoa(bin), directory: 'CACHE'});
       await CAP_PLUGINS.share.share({title: name, url: w.uri, dialogTitle: 'Save or open ' + name});
-    } catch(e){ console.error(e); toast('Could not save the file'); }
-    return;
+      return true;
+    } catch(e){ console.error(e); toast('Could not export or share the file'); return false; }
   }
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text],{type})); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  const a=document.createElement('a'),url=URL.createObjectURL(new Blob([text],{type}));
+  try{a.href=url;a.download=name;document.body.appendChild(a);a.click();return true;}
+  catch(e){console.error(e);toast('Could not download the file');return false;}
+  finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
 }
-function exportJSON(){
-  download('Finance_Backup_' + today() + '.json', JSON.stringify(S, null, 2), 'application/json');
-  toast('JSON backup ready');
+async function exportJSON(){
+  if(await download('Finance_Backup_' + today() + '.json', JSON.stringify(S, null, 2), 'application/json')!==false)toast(isNative()?'JSON backup shared — choose where to keep it':'JSON download requested');
 }
 const IMPORT_BACKUP_KEY=KEY+'_pre_import';
 function importBackupGet(){
@@ -2626,9 +2630,9 @@ function resetAsk(){
 }
 function resetGo(){
   if (val('r_conf').toUpperCase() !== 'DELETE') return toast('Type DELETE to confirm');
-  S=seedState();if(!save())return;purgeLedgerBackups();ui.salFy=null;closeSheet();render();toast('All data cleared');
+  S=seedState();if(!save())return;purgeLedgerBackups();if(NI())pauseNativeCapture().then(ok=>{if(!ok)toast('Turn off notification access in Android Settings; queue could not be cleared.');});ui.salFy=null;closeSheet();render();toast('All data cleared');
 }
-function resetAll(){ if (!confirm('Delete ALL data stored in this browser and start with an empty ledger? This cannot be undone.')) return; S=seedState();if(!save())return;purgeLedgerBackups();ui.salFy=null;render();toast('All data cleared'); }
+function resetAll(){ if (!confirm('Delete ALL data stored in this browser and start with an empty ledger? This cannot be undone.')) return; S=seedState();if(!save())return;purgeLedgerBackups();if(NI())pauseNativeCapture().then(ok=>{if(!ok)toast('Turn off notification access in Android Settings; queue could not be cleared.');});ui.salFy=null;render();toast('All data cleared'); }
 
 
 /* ---------- Excel (.xlsx) export: tiny writer, works offline, no libraries ---------- */
@@ -3234,7 +3238,7 @@ async function makeXlsx(templateMode=false){
   return {bytes, name: `${templateMode ? 'Finance_Template' : 'Finance_Export'}_${today()}.xlsx`};
 }
 async function exportXlsx(templateMode=false){
-  try { const {bytes, name} = await makeXlsx(templateMode); await download(name, bytes, XLSX_MIME); toast('Excel exported'); }
+  try { const {bytes, name} = await makeXlsx(templateMode); if(await download(name, bytes, XLSX_MIME)!==false)toast(isNative()?'Excel share sheet completed':'Excel download requested'); }
   catch(e){ console.error(e); toast('Excel export failed'); }
 }
 
@@ -4520,13 +4524,25 @@ function vInboxMerged(){
 }
 
 /* ---------- bridge to the Android notification listener (Capacitor plugin 'NotifInbox') ---------- */
-const NI = () => { const c = window.Capacitor; if (!(c && c.isNativePlatform && c.isNativePlatform())) return null; try { return NI.p = NI.p || c.registerPlugin('NotifInbox'); } catch(e){ return null; } };
-let draining = false, niError = '', niUnparsed = 0, niImported = 0;
+const NI = () => { const c = window.Capacitor; if (!(c && c.isNativePlatform && c.isNativePlatform())) return null; try { if(typeof c.isPluginAvailable==='function'&&!c.isPluginAvailable('NotifInbox'))return null;return NI.p = NI.p || c.registerPlugin('NotifInbox'); } catch(e){ return null; } };
+let draining = false, niError = '', niUnparsed = 0, niImported = 0, niSession=0, niPausing=false;
+async function pauseNativeCapture(){
+  niPausing=true;niSession=0;
+  try{localStorage.removeItem('rfm_notif_consent');}catch(_){}
+  const p=NI();
+  try{if(p)await p.pauseAndClear();return true;}
+  catch(e){console.error(e);return false;}
+  finally{niPausing=false;}
+}
 async function drainNative(){
-  const p = NI(); if (!p || draining) return;
+  const p = NI(), auth=authGet(), stamp=auth?.ts||0;
+  if (!p || draining || niPausing || !auth || !niConsent()) return;
   draining = true;
   try {
-    const r = await p.peek(), items = r.items || []; let n = 0; const ids = [];
+    if(niSession!==stamp){await p.resumeCapture();if(niPausing||authGet()?.ts!==stamp||!niConsent())return;niSession=stamp;}
+    const r = await p.peek();
+    if(niPausing||authGet()?.ts!==stamp||!niConsent())return;
+    const items = r.items || []; let n = 0; const ids = [];
     niUnparsed = 0; niError = '';
     for (const i of items){
       try {
@@ -4535,7 +4551,11 @@ async function drainNative(){
         if (i.id) ids.push(i.id);
       } catch(e){ niError = 'Some alerts could not be imported.'; }
     }
-    if (ids.length){ if (save() !== false) await p.ack({ids}); else niError = 'Storage save failed; alerts retained.'; }
+    if(ids.length){
+      if(save()===false){niError='Storage save failed; alerts retained.';return;}
+      await p.ack({ids});
+    }
+    if(niPausing||authGet()?.ts!==stamp)return;
     niImported += n;
     if (n) pingInbox(n);
   } catch(e){ niError = 'Notification bridge unavailable or queue error.'; }
@@ -4545,10 +4565,10 @@ async function niReconnect(){ try { await NI().reconnect(); } catch(e){ niError 
 async function niRefresh(){
   const el = $('niStatus'); if (!el) return;
   const p = NI();
-  if (!p){ el.textContent = 'Automatic capture works only inside the Android app. You can still add payments from a bank statement below.'; return; }
+  if (!p){ el.textContent = isNative()?'Automatic capture is available only in the Full Android app. Add payments manually or from a bank statement.':'Automatic capture works only inside the Full Android app. Add payments from a bank statement below.'; return; }
   try {
     const s = await p.status();
-    const status = !s.enabled ? 'Off — permission not granted' : s.connected === true ? 'Connected' : 'Permission granted — listener not confirmed connected';
+    const status = !s.enabled ? 'Off — permission not granted' : !s.captureEnabled || !niConsent() ? 'Paused — enable capture in Finance Ledger' : s.connected === true ? 'Connected' : 'Permission granted — listener not confirmed connected';
     el.innerHTML = `<b>${status}</b><p>Seen: ${Number(s.seen)||0} · Captured: ${Number(s.captured)||0} · Filtered: ${Number(s.filtered)||0} · Native errors: ${Number(s.errors)||0}</p><p>Imported this session: ${niImported} · Awaiting parser support: ${niUnparsed}</p>${niError ? '<p class="neg">'+esc(niError)+'</p>' : ''}${B('Notification access','','niOpen()')} ${B('Reconnect','','niReconnect()')} ${B('Run diagnostics','','drainNative()')}`;
   } catch(e){ el.textContent = 'Notification plugin unavailable. Use the Full Android build; if already installed, check the build and plugin registration.'; }
 }
@@ -4564,7 +4584,7 @@ function niDisclosure(){
     <p class="note" style="font-size:13px">You can switch this off at any time in Android Settings, under Notification access.</p>`,
     B('Not now','light','closeSheet()') + B('I agree, continue','','niAgree()'));
 }
-function niAgree(){ try { localStorage.setItem('rfm_notif_consent','1'); } catch(e){} closeSheet(); niGo(); }
+function niAgree(){if(!authGet())return toast('Sign in before enabling payment capture');try { localStorage.setItem('rfm_notif_consent','1'); } catch(e){return toast('Consent could not be saved');} closeSheet(); niGo();drainNative(); }
 
 /* system bar icon colours: light icons on the dark top bar, dark icons on the light page behind the bottom bar */
 (function(){ try {
@@ -4581,7 +4601,14 @@ if (NI()){
 installWriteGuards();
 const bucket = () => innerWidth >= 1100 ? 2 : innerWidth >= 520 ? 1 : 0; let lastBucket = bucket();
 addEventListener('resize', () => { const b = bucket(); if (b !== lastBucket) { lastBucket = b; if (ui.tab==='home') render(); } });
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(()=>{});
+if('serviceWorker' in navigator && location.protocol.startsWith('http')){
+  if(!isNative())navigator.serviceWorker.register('sw.js').catch(()=>{});
+  else{
+    const scope=new URL('./',location.href).href;
+    navigator.serviceWorker.getRegistrations().then(rs=>Promise.all(rs.filter(r=>r.scope===scope).map(r=>r.unregister()))).catch(()=>{});
+    if(typeof caches!=='undefined')caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('finance-ledger-')).map(k=>caches.delete(k)))).catch(()=>{});
+  }
+}
 if (lockCfg()) lockShow();      // app lock: the PIN screen covers everything until it is opened
 if (!authGet() && syncOn()) authSet({mode: 'google', email: syncCfg().email || ''});   // people who already had Drive sync on
 if (authGet() && authGet().profileDone && !welcomeSeen()) welcomeDone(); // completed profiles do not repeat onboarding

@@ -1,7 +1,7 @@
 # Finance Ledger – Android app: build, use and change guide
 
 Everything about the app lives in **one file: `www/index.html`**. This folder wraps it in an Android app with Capacitor, and GitHub builds the APK for you every time you commit a change.
-Nothing is stored on a server: all data stays on the phone, and Excel export/import works through the Android share sheet / file picker.
+Ledger data is stored locally unless you choose external export or optional Google Drive sync. Excel and JSON export use the Android share sheet; import uses the file picker. The current release notes below supersede historical descriptions in the Word manual.
 
 Publishing on Google Play has its own guide: **`PLAY-STORE-GUIDE.md`** (signing key, GitHub secrets, store listing, Google's testing rules, automatic uploads). Store text and graphics are in `store-listing/`, the privacy policy page is in `docs/`.
 
@@ -16,7 +16,7 @@ Publishing on Google Play has its own guide: **`PLAY-STORE-GUIDE.md`** (signing 
 2. **New repository** → name it `finance-ledger` → choose **Private** (recommended: it holds your app) → leave "Add a README" unchecked → **Create repository**.
 3. **Upload the files**
    * On the empty repo page click **uploading an existing file**.
-   * Unzip `FinanceLedger-APK.zip`, open the folder `FinanceLedger-APK`, select **everything inside it** (not the folder itself) and drag it into the browser.
+   * Unzip the project ZIP, open the folder `FinanceLedger-main`, select **everything inside it** (not the folder itself) and drag it into the browser.
    * Make sure the hidden folder **`.github`** went up too. (Mac: press `Cmd+Shift+.` to show hidden folders. If it still does not upload: click **Add file → Create new file**, type the name `.github/workflows/build-apk.yml`, paste the content of that file, commit.)
    * Click **Commit changes**.
 4. Open the **Actions** tab. If GitHub asks, click **"I understand my workflows, go ahead and enable them"**.
@@ -29,15 +29,14 @@ Publishing on Google Play has its own guide: **`PLAY-STORE-GUIDE.md`** (signing 
 7. **Install**: open the downloaded file. Android asks to allow *Install unknown apps* for your browser/file manager -> allow -> **Install**.
 
 ### "App blocked to protect your device" (Google Play Protect)
-**What it means:** Google Play Protect refuses to install an app from a download (browser, WhatsApp, file manager) when the app asks to read notifications, SMS or the screen. This protects people from fraud apps. It is live in India and some other countries, and there is no "Install anyway" button. Your app is not harmful: automatic payment capture is exactly the permission Google blocks.
+**What it means:** Google Play Protect refuses to install an app from a download (browser, WhatsApp, file manager) when the app asks to read notifications, SMS or the screen. This protects people from fraud apps. It is live in India and some other countries, and there is no "Install anyway" button. A sideloading warning is not a safety certification. Do not disable security scanning to install or distribute the APK.
 
 **Ways to deal with it, easiest first**
-1. **Install the Lite APK** (`FinanceLedger.apk`). It has no listener, so it installs normally. You paste payment messages into the Inbox instead of automatic capture.
+1. **Install the Lite APK** (`FinanceLedger.apk`). It has no listener, so it does not request notification-listener access; Android may still show normal sideloading warnings. You paste payment messages into the Inbox instead of automatic capture.
 2. **Full APK from a computer with a USB cable** (reported not to be blocked, because it does not come from a download): turn on *Developer options -> USB debugging* on the phone, then run `adb install FinanceLedger-Full.apk`. If an older copy is installed, `adb install -r` replaces it and keeps your data.
-3. **Full APK with Play Protect scanning switched off for a few minutes:** Play Store -> your profile picture -> **Play Protect** -> gear icon -> turn off **Scan apps with Play Protect** -> install -> turn it back on. Not possible on phones where a work or school policy forces Play Protect on.
-4. **Install from Google Play** (internal testing), see `PLAY-STORE-GUIDE.md`. Apps installed by Play are not subject to this block, and this is the way to share the automatic version with family or friends.
+3. **Install from Google Play** (internal testing), see `PLAY-STORE-GUIDE.md`. Apps installed by Play are not subject to this block, and this is the way to share the automatic version with family or friends.
 
-Lite and Full use the same signing key and the same data, so you can switch between them by installing one over the other (nothing is lost). If Android ever refuses, export to Excel first (Settings -> Export), uninstall, install the other one and import.
+Lite and Full use the same signing key and the same data, so you can switch between them by installing one over the other (nothing is lost). If Android ever refuses, export a full JSON backup first (Settings -> Export & Import), uninstall, install the other one and import.
 
 ### Option B – build on your own computer
 Needs Node 22+, Java 21 and Android Studio (for the SDK).
@@ -56,7 +55,7 @@ Put the contents of `www/` on any HTTPS host (GitHub Pages, Netlify, Cloudflare 
 
 ## 2. Updating the app later
 Change `www/index.html` (section 4), commit, wait for the green tick, download the new APK and install it **over** the old one. Your data stays, because every build is signed with the same key (`resources/debug.keystore`) and the version number goes up by itself.
-*If Android says "App not installed", the old copy was signed with a different key: export to Excel first (Settings → Export), uninstall, install the new APK, then import.*
+*If Android says "App not installed", the old copy was signed with a different key: export a full JSON backup first (Settings → Export & Import), uninstall, install the new APK, then import.*
 
 The APK from this workflow is **debug-signed**: fine for your own phones. For the Play Store use the separate `Release to Google Play` workflow (see `PLAY-STORE-GUIDE.md`).
 
@@ -93,7 +92,7 @@ Both are made from **one set of files, the `www/` folder**. There is no second c
 * Settings, About: says "Web app" or "Android app".
 * On Android the page leaves room for the status bar and the gesture bar.
 
-**Your saved data is not synced between the two.** Each keeps its own storage on its own device or browser. Move data across with **Settings -> Export to Excel** and **Import**.
+Each has its own local storage. Optional Google Drive sync can link the same ledger; otherwise move the complete ledger using **Settings → Export JSON** and **Import**. Excel is for editable tables and is not a full backup.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -135,7 +134,7 @@ Both are made from **one set of files, the `www/` folder**. There is no second c
 1. **A new column or field = four places**: the form (add/edit), the screen that shows it, the Excel **export** sheet function, and `xParse` + `xApply` (import). Miss one and Excel round-trips lose it.
 2. **Never rename an Excel header** in the export without renaming it in `xParse` too – import finds columns by their header text.
 3. Keep the headers of the Transactions / Cashflow / Salary / Settings tables exactly as they are in the template.
-4. After any change do the **round trip test**: add a few entries → Export to Excel → Clear all data → Import the file → everything must be back.
+4. After any change do the **round trip test**: use a test ledger → Export to Excel → edit valid inputs → Import → verify totals. For the complete ledger, separately test JSON export/restore, including Inbox. Never clear real data just to run this test.
 5. Change one thing at a time and commit each, so a problem is easy to undo (GitHub → file → History → revert).
 
 ### Asking me for changes
@@ -168,16 +167,16 @@ The package name is at the end of the app's Play Store address (`...details?id=T
 **Good to know**
 * Capture works only in the Android app. In Chrome / the installed web version you can still paste a message into the Inbox to add it by hand.
 * Inbox items waiting for approval are stored in the app but are **not** in the Excel export. Approved ones are normal transactions and are exported as usual.
-* The web version and the Android app keep separate data. Move data between them with Excel export / import.
+* The web version and the Android app keep separate data. Move a complete ledger between them with JSON export / import.
 * If an amount or merchant is read wrongly, correct it on the card before approving. Send me the original message (account numbers blanked) and I will improve `parseNotif`.
 
 ---------------------------------------------------------------------------------------------------
 
 ## 6. Good to know
-* Data lives inside the app. **Uninstalling the app deletes it**, so use *Settings → Export to Excel* now and then and keep the file.
+* Data lives inside the app. **Uninstalling the app deletes it**, so use *Settings → Export JSON* regularly and keep the file outside the app.
 * To change the app name, id or icon edit `capacitor.config.json` and `resources/android/res`.
 * After changing `www/index.html` rebuild (Option A: commit again; Option B: `npm run apk`).
-* Keep the signing key and passwords for Google Play out of the repo. Only the debug key in `resources/` belongs there.
+* Keep production signing keys and passwords out of the repo. The bundled debug key is public and only exists for backwards-compatible personal test APKs. Configure a private debug key before distributing a test build to others.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -188,9 +187,9 @@ The package name is at the end of the app's Play Store address (`...details?id=T
 | Red ✗ on a step | Open the run → click the red step → read the last lines. Copy them to me and I will fix it |
 | Red ✗ on step *Add notification capture* | Open the step and copy the last lines to me |
 | **"App blocked to protect your device" / "can request access to sensitive data"** | Google Play Protect blocks apps that read notifications when they are installed from a download. Install `FinanceLedger.apk` (Lite), or put the Full APK on with a USB cable (`adb install`), or switch Play Protect scanning off briefly, or install through Google Play. Details in section 1 |
-| "App not installed" on the phone | Different signing key or a different `appId` from the installed copy. Export to Excel, uninstall, install the new APK, import |
+| "App not installed" on the phone | Different signing key or a different `appId` from the installed copy. Export JSON, verify the file, uninstall, install the new APK, import |
 | Export does nothing in the app | Android shows a share sheet; choose **Drive** or **Files**. If nothing opens, update *Android System WebView* in Play Store |
-| Data vanished | App data is deleted on uninstall or "Clear storage". Keep a regular Excel export in Drive |
+| Data vanished | App data is deleted on uninstall or "Clear storage". Keep a regular JSON backup outside the app |
 | Inbox says capture is **Off** | Open Inbox → *Open notification access* and switch Finance Ledger on (section 5 has the greyed-out switch fix) |
 | Payments are not appearing in Inbox | The app must be in the watched list, its own notifications must be on, and the alert must show an amount and a payment word (debited, credited, paid ...). Reminders and OTPs are skipped on purpose. Check `WATCHED` in `NotifListener.java` |
 | Top menu hidden under the status bar | Needs the `--sat` / `--sab` rules in `:root{` and `body{padding-top:calc(48px + var(--sat))}`. Keep them if you edit the styles |
@@ -200,19 +199,15 @@ The package name is at the end of the app's Play Store address (`...details?id=T
 | Want it on the Play Store | Follow `PLAY-STORE-GUIDE.md`. The debug build from `Build Android APK` is for your own phones only |
 
 ## 8. Optional: keep keys out of the repository (safer)
-Two things in a **public** repository can be misused by other people. Both have a safe, optional fix. If you do nothing, the app works exactly as before.
+**a) Google sign-in configuration (Drive sync)**
 
-**a) Google sign-in IDs (Drive sync)**
-The `const GOOGLE = {...}` line in `www/index.html` holds the OAuth client IDs and the device-client secret. Google does not treat the secret of this client type as confidential, but anyone can still reuse your client. To move it out of the repository:
-1. Google Cloud -> APIs & Services -> Credentials -> create a **new** OAuth client of each type ("Web application" and "TVs and Limited Input devices") and delete the old ones.
-2. GitHub -> Settings -> Secrets and variables -> Actions -> add `GOOGLE_WEB_CLIENT_ID`, `GOOGLE_DEVICE_CLIENT_ID` and `GOOGLE_DEVICE_CLIENT_SECRET`.
-3. Done. Every workflow runs `scripts/inject-google.js`, which puts the secrets into its own copy of the app before building. Afterwards you may empty the three values in `www/index.html`. (Old values stay visible in the repository's history, which is why step 1 creates new ones.)
+The existing OAuth configuration in `www/index.html` is intentionally retained to avoid breaking the owner's Drive sign-in. Anyone who can download the web page or APK can inspect embedded values; the optional `scripts/inject-google.js` helper is **not automatically invoked** by these workflows and injecting a value from GitHub Secrets does not hide it in the shipped app. Do not store new confidential secrets in client HTML. Review the existing OAuth client in Google Cloud, restrict the web client to approved origins, rotate compromised credentials and plan a supported native Android authorization flow and secure token storage before broad distribution. Test sign-in after changing its configuration.
 
 **b) Private signing key for the test APKs**
 By default the test APKs are signed with `resources/debug.keystore`, which is public, so anyone could sign an APK that installs over yours. To use your own key:
 1. On a computer with Java: `keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Finance Ledger"`
 2. Turn it into text: `base64 -w0 debug.keystore` (on a Mac: `base64 -i debug.keystore`) and save the result as the GitHub secret `PRIVATE_DEBUG_KEYSTORE_BASE64`. Keep the file itself safe and out of the repository.
-3. The next build is signed with it. **A new key cannot install over an app signed with the old key**: export your data (Settings -> Export), uninstall the old app once, install the new one and import.
+3. The next build is signed with it. **A new key cannot install over an app signed with the old key**: export and verify a full JSON backup (Settings -> Export & Import), uninstall the old app once, install the new one and import.
 Test APKs are still debug builds. Use the Play Store build for everyone else.
 
 ## Central branding and security update
@@ -246,3 +241,14 @@ Test APKs are still debug builds. Use the Play Store build for everyone else.
 - Configure GitHub Pages and signing/service account secrets as required; never commit private release credentials. Review Actions logs and download APK/AAB artifacts.
 - Back up data and test Full APK notification capture, Android and Chrome biometric verification, PIN fallback, five-minute modification session, Excel export, Drive sync and offline PWA.
 - Complete Play Console listing, declarations, required testing and production approval manually as applicable. A successful workflow does not prove runtime behavior or publication.
+
+## Current release (24 December 2026) — read before updating
+
+- The source HTML contains the verified import-validation and recovery changes: all available tab choices are checked on first setup; saved explicit unchecked settings are respected. Excel validation blocks the whole import if a recognized input is invalid, with worksheet/row diagnostics. Duplicate transactions warn but are not removed automatically. Before/after totals, salary and category counts are shown.
+- JSON is the complete ledger backup, including Inbox and card records. Excel is an editable workbook (not complete). A verified local pre-import checkpoint is created before overwriting the ledger; failed/cancelled import preserves the prior checkpoint where storage is available. Download a separate JSON file before upgrades or uninstall.
+- The service worker only caches same-origin static app files. It no longer caches OAuth/Drive requests; the Android wrapper does not register it. CI stamps the cache version together with the HTML build ID. The local stamp is content-derived if there is no Git history.
+- The Full app requires sign-in and consent for notification capture. Logout and Clear everything pause and clear queued notifications; re-enable capture through Inbox if needed. Lite builds remove the notification service and source files even if built from a previous Full project.
+- Native Android automatic app backup / device transfer of the app's private storage is opted out by manifest rules. Use explicit JSON or optional Drive sync before replacing signing keys, uninstalling or migrating phones.
+- The same application ID (`com.rkm.financeledger.app`) and existing shared debug key are retained for compatibility. `PRIVATE_DEBUG_KEYSTORE_BASE64` now works in the test build workflow if you choose to configure it. Switching keys can require uninstall/reinstall and restore from JSON. The debug APK is not a production-signed build.
+- Run `npm run verify` for source syntax, build/cache consistency, icons and privacy-page checks (CI also runs it). The local build commands regenerate assets, reuse the generated Android project and work with both variants. They retain an existing local debug keystore rather than overwrite it. `npm run aab` builds an unsigned release bundle; production signing is performed in the release workflow.
+- The included `Finance_Ledger.docx` is the historical English/Hinglish design and change manual, not a current release checklist. Its older source names, line numbers, screenshots, data-grouping defaults and backup instructions may differ; use this section and the app itself for current behavior.

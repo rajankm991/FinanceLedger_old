@@ -6,6 +6,7 @@ const fs = require('fs'), path = require('path');
 const lite = process.env.NOTIF_CAPTURE === '0';
 const root = path.join(__dirname, '..');
 const appId = JSON.parse(fs.readFileSync(path.join(root, 'capacitor.config.json'), 'utf8')).appId;
+if(!/^[a-zA-Z][\w]*(?:\.[a-zA-Z][\w]*)+$/.test(appId)) { console.error('Invalid Android appId'); process.exit(1); }
 const main = path.join(root, 'android', 'app', 'src', 'main');
 if (!fs.existsSync(main)) { console.error('android/ project not found - run "npx cap add android" first'); process.exit(1); }
 
@@ -13,7 +14,7 @@ const dest = path.join(main, 'java', ...appId.split('.'));
 fs.mkdirSync(dest, { recursive: true });
 const src = path.join(root, 'resources', 'android', 'java');
 for (const f of fs.readdirSync(src)) {
-  if (lite && f.startsWith('Notif')) continue;
+  if (lite && f.startsWith('Notif')) { fs.rmSync(path.join(dest,f),{force:true}); continue; }
   let code = fs.readFileSync(path.join(src, f), 'utf8').replace(/__APP_ID__/g, appId);
   if (lite && f === 'MainActivity.java') code = code.replace(/^.*registerPlugin\(NotifInboxPlugin.class\).*$/m, '');
   fs.writeFileSync(path.join(dest, f), code);
@@ -21,6 +22,16 @@ for (const f of fs.readdirSync(src)) {
 
 const mf = path.join(main, 'AndroidManifest.xml');
 let xml = fs.readFileSync(mf, 'utf8');
+// The same generated project can be rebuilt in either variant. Remove stale listener markup first in Lite.
+if (lite) xml=xml.replace(/<service\b[^>]*android:name=["']\.NotifListener["'][^>]*>[\s\S]*?<\/service>\s*/g,'');
+// Ledger, native alert queue and local tokens are sensitive. Use the app's explicit JSON/Drive backup instead.
+if(!/<application\b/.test(xml)) { console.error('AndroidManifest.xml has no application'); process.exit(1); }
+xml=xml.replace(/<application\b[^>]*>/,tag=>{
+  tag=tag.replace(/\s+android:(?:allowBackup|fullBackupContent|dataExtractionRules)=["'][^"']*["']/g,'');
+  return tag.slice(0,-1)+' android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/finance_data_extraction_rules">';
+});
+const xmlRes=path.join(main,'res','xml');fs.mkdirSync(xmlRes,{recursive:true});
+fs.copyFileSync(path.join(root,'resources','android','res','xml','finance_data_extraction_rules.xml'),path.join(xmlRes,'finance_data_extraction_rules.xml'));
 if (!xml.includes('android.permission.USE_BIOMETRIC')) xml = xml.replace('</manifest>', '<uses-permission android:name="android.permission.USE_BIOMETRIC" />\n</manifest>');
 if (!lite && !xml.includes('.NotifListener')) {
   const svc = `
