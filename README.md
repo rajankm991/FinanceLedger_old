@@ -252,3 +252,55 @@ Test APKs are still debug builds. Use the Play Store build for everyone else.
 - The same application ID (`com.rkm.financeledger.app`) and existing shared debug key are retained for compatibility. `PRIVATE_DEBUG_KEYSTORE_BASE64` now works in the test build workflow if you choose to configure it. Switching keys can require uninstall/reinstall and restore from JSON. The debug APK is not a production-signed build.
 - Run `npm run verify` for source syntax, build/cache consistency, icons and privacy-page checks (CI also runs it). The local build commands regenerate assets, reuse the generated Android project and work with both variants. They retain an existing local debug keystore rather than overwrite it. `npm run aab` builds an unsigned release bundle; production signing is performed in the release workflow.
 - The included `Finance_Ledger.docx` is the historical English/Hinglish design and change manual, not a current release checklist. Its older source names, line numbers, screenshots, data-grouping defaults and backup instructions may differ; use this section and the app itself for current behavior.
+
+
+## Modern FinTech appearance — audited layout retained (25 December 2026)
+
+This version is based directly on the audited build rather than the responsive workspace redesign. The original transaction table columns, filters, floating controls, settings cards and mobile navigation stay in their audited locations. The dashboard now uses the Modern FinTech tiles and financial detail design. On desktop only, the Modern FinTech collapsible sidebar replaces the hover rail. The existing combined account/Google Drive card is intentionally retained. No separate mobile bottom-navigation design is introduced.
+
+- A navy/blue FinTech palette and embedded Inter Regular/Bold fonts with tabular financial numbers.
+- Light (default), Dark and System themes in the existing Settings → Display size card. Appearance preference is saved on the device only.
+- Category glyphs inside existing transaction category cells; no additional table column. The original Group transactions by date checkbox and default (off) stay unchanged.
+- Original transaction, salary, cashflow, Excel validation, JSON recovery, Google Drive and PIN/biometric code retained. Cache and manifest theme updated for the new appearance.
+
+See DESIGN_UPDATE.md for verification details. Keep the historical Word manual and screenshots for reference only; fresh device screenshots are needed before publishing the new color palette.
+
+
+### Desktop sidebar refinement
+
+On screens at least 760 CSS px wide with a mouse/trackpad (fine pointer and hover), click the sidebar app logo to switch between a 232px expanded panel and a 76px icon rail. The initial state is expanded at widths of at least 1100px, compact below that; explicit choices are remembered on this device. The content workspace follows the chosen width; only the dashboard uses the new FinTech overview design. The original touch/mobile navigation and floating Add action remain in place. New entry, optional tabs, pending-count badge, Drive status and profile links use the existing app handlers.
+
+
+### Dashboard refinement
+
+Modern FinTech overview design is applied to the Dashboard only, on both desktop and mobile. The overall balance uses all recorded years; the monthly snapshot uses the chosen year and month. The annual overview tiles use the chosen year. The separate Income & Expenses and Recent Transactions overview cards have been removed; detailed charts remain under Graphs & Analytics and the full ledger remains accessible via navigation. The Financial Summaries / Graphs & Analytics switch fills the available width. Selected month/year rows and the active Financial Summaries button use light green (muted green in dark mode). The eight All Years overview tiles appear in two rows of four in desktop mouse/trackpad mode; touch/mobile grid rules are unchanged. Financial Summaries and Graphs & Analytics retain the original data, formulas and detailed report rows. The original page header, date selectors, sidebar, mobile tab bar and other screens remain unchanged.
+
+
+### Desktop logo and collapsed-menu polish
+
+The duplicate logo beside page headings is hidden only in desktop mouse/trackpad mode. The sidebar brand logo and mobile headers remain. In the collapsed desktop sidebar, navigation and New Entry (+) buttons have a transparent background, accent outline and subtle icon zoom on hover, plus a distinct active-tab indicator. Keyboard focus is visible and reduced-motion preferences are respected. The expanded sidebar and all application logic remain unchanged.
+
+
+### Logo-triggered sidebar
+
+The separate three-line menu button has been removed from the desktop sidebar. Click the Finance Ledger app logo to expand or collapse the sidebar. The logo is a keyboard-accessible button with a dynamic action tooltip and aria-expanded state; the existing saved sidebar preference and responsive behavior remain. Mobile header logos and bottom tabs are untouched.
+
+### Editable salary structure
+
+The Salary Tracker's **Update current salary**, saved revision editor, **+ Add month**, and recorded-month editor use the same three-column table: **Description**, **Monthly**, **Annualized**. Each existing component has its own editable description and amount fields. Changing a recurring monthly amount updates its annualized amount (×12); changing annualized updates monthly (÷12). Annual medical insurance and gratuity retain their annual storage basis; a one-off bonus is not multiplied by twelve. Gross, in-hand, CTC and FY calculation formulas remain unchanged. Component keys stay stable when the displayed descriptions are renamed.
+
+Saved custom descriptions belong to each month or revision and follow the effective salary structure on carry-forward. Excel exports retain all original numeric columns, and optional `Description: ...` columns at the right of the Salary month table and Settings revision table preserve custom labels. Use text up to 120 characters; a blank description means the default component label. Older workbooks without the new headers still import, preserving matching saved custom labels. JSON and Drive backups retain the new metadata.
+
+Revision application preserves previously recorded one-off bonuses (and their custom bonus descriptions). The first effective revision can also generate completed salary months when there was no previous salary record.
+
+### Add and deduct custom salary rows
+
+Open **Salary → Update current salary** (or edit a saved revision, add a month, or edit a recorded month), then select **+ Add row** beneath the component table. Enter a description, a positive or zero amount in either Monthly or Annualized, and choose its treatment. Use × to remove a custom row before saving.
+
+- **Add:** recurring cash earning; increases monthly Gross, In-hand and annual CTC.
+- **Deduct:** recurring employee deduction; decreases monthly In-hand without changing Gross or employer CTC.
+- **CTC only:** employer-funded annual benefit; increases annual CTC, not cash monthly Gross or In-hand.
+
+Each original component is marked with its fixed calculation treatment to protect the existing established formula: Basic, allowances and the actual bonus are additions, PF and professional tax are deductions (PF is also part of the existing CTC formula); incentive provision, medical insurance and gratuity are CTC-only. Internet allowance follows the existing reimbursement rule. The ordinary one-off bonus remains a separate actual-month field. Custom rows are recurring amounts and follow the saved salary structure when a revision becomes effective or a month carries forward.
+
+The Excel workbook includes an **FL Custom Salary Rows** worksheet with Record (Month or Revision), Effective month (use a real Excel date), Description, Treatment and Annualized input; Monthly is calculated. Custom Add/Deduct/CTC helper columns on Salary reconcile the workbook formulas with the tracker. New exports with this sheet can add, modify or remove components; import validates treatment, descriptions, numeric amounts and matching records before replacing anything. Old spreadsheets without the sheet preserve custom components for matching months/revisions. Complete JSON and Drive backups retain these rows. Existing Excel numerical columns and previous sheet order are preserved.

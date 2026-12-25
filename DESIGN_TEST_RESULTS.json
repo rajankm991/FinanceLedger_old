@@ -1,0 +1,647 @@
+{
+  "total": 160,
+  "pass": 160,
+  "fail": 0,
+  "tests": [
+    {
+      "name": "Every inline JS block parses",
+      "status": "PASS"
+    },
+    {
+      "name": "All previous CSS and secondary UI scripts retained, custom salary rows style appended",
+      "status": "PASS"
+    },
+    {
+      "name": "Guest auth persistence",
+      "status": "PASS"
+    },
+    {
+      "name": "Initial balance equals zero",
+      "status": "PASS"
+    },
+    {
+      "name": "Profile Save preserves tab flags and salary toggle",
+      "status": "PASS"
+    },
+    {
+      "name": "Income save",
+      "status": "PASS"
+    },
+    {
+      "name": "Expense calculator and expression",
+      "status": "PASS"
+    },
+    {
+      "name": "Investment save",
+      "status": "PASS"
+    },
+    {
+      "name": "Cashflow given and received",
+      "status": "PASS"
+    },
+    {
+      "name": "Ledger totals",
+      "status": "PASS"
+    },
+    {
+      "name": "Divide by zero rejected",
+      "status": "PASS"
+    },
+    {
+      "name": "Missing category rejected",
+      "status": "PASS"
+    },
+    {
+      "name": "Missing person rejected",
+      "status": "PASS"
+    },
+    {
+      "name": "Invalid app date rejected",
+      "status": "PASS"
+    },
+    {
+      "name": "Calculator operators precedence",
+      "status": "PASS"
+    },
+    {
+      "name": "Edit transaction",
+      "status": "PASS"
+    },
+    {
+      "name": "Decimal display precise",
+      "status": "PASS"
+    },
+    {
+      "name": "Deletion cancel",
+      "status": "PASS"
+    },
+    {
+      "name": "Copy month end boundaries",
+      "status": "PASS"
+    },
+    {
+      "name": "Copy and delete transaction",
+      "status": "PASS"
+    },
+    {
+      "name": "Expense search",
+      "status": "PASS"
+    },
+    {
+      "name": "Alphabetical dropdown",
+      "status": "PASS"
+    },
+    {
+      "name": "Cashflow person net",
+      "status": "PASS"
+    },
+    {
+      "name": "Due recurring Feb 31 clamps to Feb 28",
+      "status": "PASS"
+    },
+    {
+      "name": "Recurring no duplicates",
+      "status": "PASS"
+    },
+    {
+      "name": "CSV parse",
+      "status": "PASS"
+    },
+    {
+      "name": "CSV duplicate detection",
+      "status": "PASS"
+    },
+    {
+      "name": "SMS credit card parser",
+      "status": "PASS"
+    },
+    {
+      "name": "SMS debit card parser fixed",
+      "status": "PASS"
+    },
+    {
+      "name": "SMS masked unspecified card not credit automatically",
+      "status": "PASS"
+    },
+    {
+      "name": "SMS account type not card",
+      "status": "PASS"
+    },
+    {
+      "name": "OTP ignored",
+      "status": "PASS"
+    },
+    {
+      "name": "Multiple card messages",
+      "status": "PASS"
+    },
+    {
+      "name": "Notification debit",
+      "status": "PASS"
+    },
+    {
+      "name": "Notification credit",
+      "status": "PASS"
+    },
+    {
+      "name": "Notification deduplication",
+      "status": "PASS"
+    },
+    {
+      "name": "Inbox approve/removal",
+      "status": "PASS"
+    },
+    {
+      "name": "Inbox invalid amount",
+      "status": "PASS"
+    },
+    {
+      "name": "Inbox group/ungroup",
+      "status": "PASS"
+    },
+    {
+      "name": "Inbox reject",
+      "status": "PASS"
+    },
+    {
+      "name": "Card save and cashback",
+      "status": "PASS"
+    },
+    {
+      "name": "Invalid cashback",
+      "status": "PASS"
+    },
+    {
+      "name": "Card conversion to ledger",
+      "status": "PASS"
+    },
+    {
+      "name": "Salary gross/inhand/FY",
+      "status": "PASS"
+    },
+    {
+      "name": "Salary auto entry creates no duplicates",
+      "status": "PASS"
+    },
+    {
+      "name": "Salary auto edited amount follows salary",
+      "status": "PASS"
+    },
+    {
+      "name": "Tab hide/show preserves rows",
+      "status": "PASS"
+    },
+    {
+      "name": "Category form recurring fields",
+      "status": "PASS"
+    },
+    {
+      "name": "Duplicate category rejected",
+      "status": "PASS"
+    },
+    {
+      "name": "Profile autosave preserves flags",
+      "status": "PASS"
+    },
+    {
+      "name": "Reload preserves data",
+      "status": "PASS"
+    },
+    {
+      "name": "Custom display zoom bounds",
+      "status": "PASS"
+    },
+    {
+      "name": "Dashboard generated markup",
+      "status": "PASS"
+    },
+    {
+      "name": "Transactions generated markup",
+      "status": "PASS"
+    },
+    {
+      "name": "Cashflow generated markup",
+      "status": "PASS"
+    },
+    {
+      "name": "Salary generated markup",
+      "status": "PASS"
+    },
+    {
+      "name": "Settings generated markup",
+      "status": "PASS"
+    },
+    {
+      "name": "Inbox generated markup",
+      "status": "PASS"
+    },
+    {
+      "name": "Cards generated markup",
+      "status": "PASS"
+    },
+    {
+      "name": "Graphs markup",
+      "status": "PASS"
+    },
+    {
+      "name": "Reconnect settings",
+      "status": "PASS"
+    },
+    {
+      "name": "Sync dirty only when on",
+      "status": "PASS"
+    },
+    {
+      "name": "All explicit data-change functions registered and wrapped",
+      "status": "PASS"
+    },
+    {
+      "name": "PIN gate recognizes previously missed and additional handlers",
+      "status": "PASS"
+    },
+    {
+      "name": "Navigation/filter not PIN-gated",
+      "status": "PASS"
+    },
+    {
+      "name": "PIN hash, wrong PIN retry limit",
+      "status": "PASS"
+    },
+    {
+      "name": "Direct guarded mutation blocked until verification",
+      "status": "PASS"
+    },
+    {
+      "name": "Five minute PIN session",
+      "status": "PASS"
+    },
+    {
+      "name": "Storage failure does not report success or mutate committed data",
+      "status": "PASS"
+    },
+    {
+      "name": "Template uses synthetic profile not real profile/category",
+      "status": "PASS"
+    },
+    {
+      "name": "JSON backup restores original records",
+      "status": "PASS"
+    },
+    {
+      "name": "Invalid JSON preserves data",
+      "status": "PASS"
+    },
+    {
+      "name": "Cancelled JSON leaves data alone",
+      "status": "PASS"
+    },
+    {
+      "name": "Backup quota failure aborts JSON import",
+      "status": "PASS"
+    },
+    {
+      "name": "Automatic recovery restores prior ledger and makes undo snapshot",
+      "status": "PASS"
+    },
+    {
+      "name": "Restore recovery backup failure retains existing recovery",
+      "status": "PASS"
+    },
+    {
+      "name": "Date validation leap/overflow/named month",
+      "status": "PASS"
+    },
+    {
+      "name": "Strict INR grouping and signs",
+      "status": "PASS"
+    },
+    {
+      "name": "Excel stale expression cleared, matching retained",
+      "status": "PASS"
+    },
+    {
+      "name": "Excel invalid amounts skipped",
+      "status": "PASS"
+    },
+    {
+      "name": "Excel impossible date skipped",
+      "status": "PASS"
+    },
+    {
+      "name": "Excel conflicting type skipped",
+      "status": "PASS"
+    },
+    {
+      "name": "Excel duplicate warning count, no automatic deletion",
+      "status": "PASS"
+    },
+    {
+      "name": "Excel modern empty Cashflow table is authoritative",
+      "status": "PASS"
+    },
+    {
+      "name": "Excel legacy transactions-only retains old cashflow",
+      "status": "PASS"
+    },
+    {
+      "name": "Excel legacy Cashflow detail imported once",
+      "status": "PASS"
+    },
+    {
+      "name": "Excel transaction beyond blank gap not truncated",
+      "status": "PASS"
+    },
+    {
+      "name": "Actual compressed XLSX export reopen",
+      "status": "PASS"
+    },
+    {
+      "name": "Actual sample XLSX no actual profile or category",
+      "status": "PASS"
+    },
+    {
+      "name": "Actual unmodified export reimport reconciles totals",
+      "status": "PASS"
+    },
+    {
+      "name": "Actual previously edited & recalculated XLSX round-trip",
+      "status": "PASS"
+    },
+    {
+      "name": "Stale expression no longer overwrites amount on edit",
+      "status": "PASS"
+    },
+    {
+      "name": "Actual modern XLSX with all Cashflow rows removed",
+      "status": "PASS"
+    },
+    {
+      "name": "Financial amount numeric text cannot parse trailing junk",
+      "status": "PASS"
+    },
+    {
+      "name": "Actual Excel cancel preserves data and recovery",
+      "status": "PASS"
+    },
+    {
+      "name": "Actual malformed XLSX preserves state",
+      "status": "PASS"
+    },
+    {
+      "name": "Actual Excel import aborts if recovery cannot be saved",
+      "status": "PASS"
+    },
+    {
+      "name": "Actual invalid Excel cells block whole import and preserve prior backup",
+      "status": "PASS"
+    },
+    {
+      "name": "Actual renamed required header blocks import and leaves backup intact",
+      "status": "PASS"
+    },
+    {
+      "name": "Duplicate salary month and uncalculated salary fields flagged",
+      "status": "PASS"
+    },
+    {
+      "name": "Missing month with written salary data flagged",
+      "status": "PASS"
+    },
+    {
+      "name": "Invalid earlier-year salary, revision and profile values flagged",
+      "status": "PASS"
+    },
+    {
+      "name": "Multiple companies in same legacy year remain importable",
+      "status": "PASS"
+    },
+    {
+      "name": "Invalid repeat day and budget blocked",
+      "status": "PASS"
+    },
+    {
+      "name": "JSON save failure preserves earlier checkpoint byte-for-byte",
+      "status": "PASS"
+    },
+    {
+      "name": "Excel save failure preserves earlier checkpoint byte-for-byte",
+      "status": "PASS"
+    },
+    {
+      "name": "Failed preparation preserves earlier checkpoint byte-for-byte",
+      "status": "PASS"
+    },
+    {
+      "name": "First failed import does not create a false checkpoint",
+      "status": "PASS"
+    },
+    {
+      "name": "Clear everything invalid confirmation does not clear",
+      "status": "PASS"
+    },
+    {
+      "name": "Clear everything wipes ledger and recovery snapshot",
+      "status": "PASS"
+    },
+    {
+      "name": "Guest logout wipes recovery and ledger",
+      "status": "PASS"
+    },
+    {
+      "name": "Native Lite correctly detects unavailable notification plugin",
+      "status": "PASS"
+    },
+    {
+      "name": "Native capture gated by sign-in, consent and logout clears queue",
+      "status": "PASS"
+    },
+    {
+      "name": "In-flight native peek cannot cross sign-out",
+      "status": "PASS"
+    },
+    {
+      "name": "Failed native export does not display a success message",
+      "status": "PASS"
+    },
+    {
+      "name": "Audited header, transaction, account and sync renderer source preserved",
+      "status": "PASS"
+    },
+    {
+      "name": "Audit transaction table has same columns and handlers, category glyph only",
+      "status": "PASS"
+    },
+    {
+      "name": "Theme choices inserted inside original Display size card",
+      "status": "PASS"
+    },
+    {
+      "name": "Theme setting persists without mutating ledger, invalid choice ignored",
+      "status": "PASS"
+    },
+    {
+      "name": "Bundled Inter font and tabular numbers",
+      "status": "PASS"
+    },
+    {
+      "name": "Native status and navigation bar color follows theme",
+      "status": "PASS"
+    },
+    {
+      "name": "Original mobile navigation markup byte-for-byte retained",
+      "status": "PASS"
+    },
+    {
+      "name": "Desktop collapse and expand state persists without financial data changes",
+      "status": "PASS"
+    },
+    {
+      "name": "Desktop menu matches optional tabs and current selection",
+      "status": "PASS"
+    },
+    {
+      "name": "Desktop profile gradient IDs are unique and no mobile control is replaced",
+      "status": "PASS"
+    },
+    {
+      "name": "Sidebar layout rules restricted to desktop input and breakpoint",
+      "status": "PASS"
+    },
+    {
+      "name": "Dashboard aggregate preparation and all financial detail tables/charts unchanged",
+      "status": "PASS"
+    },
+    {
+      "name": "All-time, selected year and selected month tiles reconcile independently",
+      "status": "PASS"
+    },
+    {
+      "name": "Financial Summaries and Graphs & Analytics views remain distinct",
+      "status": "PASS"
+    },
+    {
+      "name": "Removed trend and recent activities panels in both details modes",
+      "status": "PASS"
+    },
+    {
+      "name": "Full-width details switch and two accessible, operational buttons",
+      "status": "PASS"
+    },
+    {
+      "name": "Selected table period remains correctly marked and gets light green in light theme, dark green in dark theme",
+      "status": "PASS"
+    },
+    {
+      "name": "Exactly eight All Years tiles and desktop-only four column grid",
+      "status": "PASS"
+    },
+    {
+      "name": "Dashboard styles scoped to dashboard, responsive tiles only",
+      "status": "PASS"
+    },
+    {
+      "name": "Dashboard, sidebar and prior details styling unchanged",
+      "status": "PASS"
+    },
+    {
+      "name": "Duplicate page logo hidden only inside desktop-view media, account and mobile logos unchanged",
+      "status": "PASS"
+    },
+    {
+      "name": "Compact rail transparent hover includes all tabs and + icon, with active/focus and reduced-motion states",
+      "status": "PASS"
+    },
+    {
+      "name": "Single sidebar toggle is the logo button; hamburger removed",
+      "status": "PASS"
+    },
+    {
+      "name": "Logo toggle retains accessible expand/collapse state and same persistent preference",
+      "status": "PASS"
+    },
+    {
+      "name": "Both salary editors expose stable component descriptions and two editable amount columns",
+      "status": "PASS"
+    },
+    {
+      "name": "Monthly edit updates annualized and annual edit updates monthly",
+      "status": "PASS"
+    },
+    {
+      "name": "Annual benefits and one-off bonus keep the same accounting basis",
+      "status": "PASS"
+    },
+    {
+      "name": "Invalid amount cannot change existing salary or revision",
+      "status": "PASS"
+    },
+    {
+      "name": "Description-only edit and saved revision survive reload, formulas reconcile",
+      "status": "PASS"
+    },
+    {
+      "name": "Recorded month edit keeps labels, monthly benefit basis and actual bonus",
+      "status": "PASS"
+    },
+    {
+      "name": "Revision reapplication does not erase actual bonuses or their labels",
+      "status": "PASS"
+    },
+    {
+      "name": "First effective revision carries into completed months without existing history",
+      "status": "PASS"
+    },
+    {
+      "name": "Old Excel retains matching saved descriptions when optional columns are absent",
+      "status": "PASS"
+    },
+    {
+      "name": "Excel invalid custom description blocks import validation",
+      "status": "PASS"
+    },
+    {
+      "name": "Actual XLSX roundtrip preserves and permits editing salary and revision descriptions",
+      "status": "PASS"
+    },
+    {
+      "name": "Both salary editors show Add row and fixed add/deduct/CTC categories",
+      "status": "PASS"
+    },
+    {
+      "name": "Custom Add, Deduct, CTC-only reconcile gross, take-home, FY, CTC and auto-transaction",
+      "status": "PASS"
+    },
+    {
+      "name": "Added rows editable both directions, removal, and invalid/missing description blocked",
+      "status": "PASS"
+    },
+    {
+      "name": "Persist custom monthly rows and reopen with selected treatments, remove row on save",
+      "status": "PASS"
+    },
+    {
+      "name": "Revision save, reapply, first effective month and carry-forward preserve custom rows",
+      "status": "PASS"
+    },
+    {
+      "name": "Deduction-only change is visible in the salary revision tracker",
+      "status": "PASS"
+    },
+    {
+      "name": "JSON serialization keeps custom rows; malformed rows are flagged",
+      "status": "PASS"
+    },
+    {
+      "name": "Legacy Excel preserves custom rows; explicit empty custom sheet clears imported rows",
+      "status": "PASS"
+    },
+    {
+      "name": "Excel custom rows validate classification, numeric values and orphan rows",
+      "status": "PASS"
+    },
+    {
+      "name": "Actual XLSX custom component sheet, cached totals, edit and reimport",
+      "status": "PASS"
+    }
+  ]
+}
